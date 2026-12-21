@@ -6,7 +6,6 @@ import type { Request, Response } from "express";
 import { Router } from "express";
 import multer from "multer";
 import { del, head, issueSignedToken, presignUrl } from "@vercel/blob";
-import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { h, HttpError, prisma, requireAdmin } from "../lib.js";
@@ -15,8 +14,9 @@ import { h, HttpError, prisma, requireAdmin } from "../lib.js";
  * Files attached to lessons (lesson plans, slides, worksheets…). The database keeps the original name and type.
  *
  * Two storage modes:
- * - "blob" (when BLOB_READ_WRITE_TOKEN is set, e.g. on Vercel): the browser uploads straight to Vercel Blob
- *   with a short-lived token from this API, then registers the file. storedName is the blob URL.
+ * - "blob" (on Vercel, when a Blob store is connected: BLOB_STORE_ID with Vercel OIDC, or BLOB_READ_WRITE_TOKEN):
+ *   the browser uploads straight to Vercel Blob with a short-lived presigned link from this API, then registers
+ *   the file. storedName is the blob URL.
  *   Blobs are private by default; opening one gets a signed link that expires after a few minutes.
  * - "disk" (local dev / a server with a disk): bytes are kept in UPLOAD_DIR under a random name and
  *   downloads go through the API.
@@ -24,7 +24,7 @@ import { h, HttpError, prisma, requireAdmin } from "../lib.js";
  */
 export const filesRouter = Router();
 
-const BLOB = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+const BLOB = Boolean(process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_STORE_ID);
 const BLOB_ACCESS: "public" | "private" = process.env.BLOB_ACCESS === "public" ? "public" : "private";
 const isBlob = (storedName: string) => storedName.startsWith("https://");
 
@@ -150,7 +150,7 @@ async function lessonOr404(id: string) {
   return lesson;
 }
 
-/** Blob mode, step 1: a token that lets the browser upload this one file, to a path we choose. */
+/** Blob mode, step 1: check the file and choose where it goes. */
 filesRouter.post(
   "/lessons/:id/files/upload-token",
   requireAdmin,
@@ -163,18 +163,43 @@ filesRouter.post(
     if (body.size > MAX_MB * 1024 * 1024) throw new HttpError(400, `Each file can be at most ${MAX_MB} MB.`);
     const lesson = await lessonOr404(req.params.id);
     const pathname = `lessons/${lesson.id}/${randomUUID()}/${safeName(name)}`;
-    const token = await generateClientTokenFromReadWriteToken({
-      pathname,
-      allowedContentTypes: [TYPES[ext]],
-      maximumSizeInBytes: MAX_MB * 1024 * 1024,
-      validUntil: Date.now() + 15 * 60_000,
-      addRandomSuffix: false,
-    });
-    res.json({ token, pathname, contentType: TYPES[ext], access: BLOB_ACCESS });
+    res.json({ pathname, contentType: TYPES[ext], access: BLOB_ACCESS });
   }),
 );
 
-/** Blob mode, step 2: after the browser has uploaded, record the file against the lesson. */
+/**
+ * Blob mode, step 2: a presigned upload link for one path, in the format @vercel/blob's uploadPresigned()
+ * expects from its handleUploadUrl. Only this lesson's folder and the allowed file types can be signed.
+ */
+filesRouter.post(
+  "/lessons/:id/files/presign",
+  requireAdmin,
+  h(async (req, res) => {
+    if (!BLOB) throw new HttpError(400, "File storage isn't set up for direct uploads.");
+    const body = z
+      .object({ type: z.literal("blob.generate-presigned-url"), payload: z.object({ pathname: z.string().min(1).max(400) }) })
+      .parse(req.body);
+    const lesson = await lessonOr404(req.params.id);
+    const pathname = body.payload.pathname;
+    if (!pathname.startsWith(`lessons/${lesson.id}/`) || pathname.includes("..")) throw new HttpError(400, "That upload doesn't belong to this lesson.");
+    const contentType = TYPES[extOf(pathname)];
+    if (!contentType) throw new HttpError(400, "That type of file can't be uploaded.");
+    const limits = { allowedContentTypes: [contentType], maximumSizeInBytes: MAX_MB * 1024 * 1024, validUntil: Date.now() + 15 * 60_000 };
+    const signed = await issueSignedToken({ pathname, operations: ["put"], ...limits });
+    const { presignedUrl } = await presignUrl(signed, { operation: "put", pathname, access: BLOB_ACCESS, addRandomSuffix: false, allowOverwrite: false, ...limits });
+    // presignUrl packs the signature into the URL; uploadPresigned wants the parts.
+    const url = new URL(presignedUrl);
+    const delegationToken = url.searchParams.get("vercel-blob-delegation") ?? "";
+    const signature = url.searchParams.get("vercel-blob-signature") ?? "";
+    const params: Record<string, string> = {};
+    url.searchParams.forEach((v, k) => {
+      if (!["pathname", "vercel-blob-delegation", "vercel-blob-signature"].includes(k)) params[k] = v;
+    });
+    res.json({ type: "blob.generate-presigned-url", presignedUrlPayload: { delegationToken, signature, params } });
+  }),
+);
+
+/** Blob mode, step 3: after the browser has uploaded, record the file against the lesson. */
 filesRouter.post(
   "/lessons/:id/files/register",
   requireAdmin,

@@ -118,7 +118,7 @@ Then add the website's origin to `CORS_ORIGINS` in `server/.env`. If the API is 
 The repo deploys as one Vercel project: the web app is served as static files from `web/dist`, and the API runs as a Vercel Function (`api/index.js` → `server/src/app.ts`). `vercel.json` sets the build, the rewrites and a daily cron job.
 
 1. **Import the repo** in Vercel (New Project). Leave the root directory as the repo root and the framework preset as "Other". `vercel.json` supplies the build and output settings.
-2. **Create a Blob store** (Storage → Blob, choose **Private** access) and connect it to the project. This adds `BLOB_READ_WRITE_TOKEN`, which switches lesson files to Vercel Blob. Browsers upload straight to Blob, so files up to `UPLOAD_MAX_MB` work despite the 4.5 MB request limit on Functions. Opening a file gives a signed link that expires after 10 minutes.
+2. **Create a Blob store** (Storage → Blob, choose **Private** access) and connect it to the project. This adds `BLOB_STORE_ID` (or, on older stores, `BLOB_READ_WRITE_TOKEN`), which switches lesson files to Vercel Blob after the next deploy. Browsers upload straight to Blob through a presigned link from the API, so files up to `UPLOAD_MAX_MB` work despite the 4.5 MB request limit on Functions. Opening a file gives a signed link that expires after 10 minutes.
 3. **Set environment variables** (Settings → Environment Variables):
 
    | Variable | Value |
@@ -140,7 +140,7 @@ The repo deploys as one Vercel project: the web app is served as static files fr
 
 ## Deploying elsewhere (a server with a disk)
 
-- Run the API anywhere Node runs (a VPS, Render, Railway…). Set `DATABASE_URL`, `JWT_SECRET`, `CORS_ORIGINS` and `PORT`, then run `npm run -w server db:deploy && npm run -w server build && npm run -w server start`. `db:deploy` syncs the collections and indexes with the schema. Reminders run on a built-in 5-minute timer, and lesson files are kept in `server/uploads` unless `BLOB_READ_WRITE_TOKEN` is set.
+- Run the API anywhere Node runs (a VPS, Render, Railway…). Set `DATABASE_URL`, `JWT_SECRET`, `CORS_ORIGINS` and `PORT`, then run `npm run -w server db:deploy && npm run -w server build && npm run -w server start`. `db:deploy` syncs the collections and indexes with the schema. Reminders run on a built-in 5-minute timer, and lesson files are kept in `server/uploads` unless a Blob store is configured.
 - `web/dist` is static. Serve it from any static host. Set `VITE_API_URL=https://your-api.example.com/api` at build time if the API is on a different domain.
 
 ## Data safety

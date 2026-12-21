@@ -426,17 +426,23 @@ export async function uploadLessonFiles(lessonId: string, files: File[], storage
     files.forEach((f) => form.append("files", f));
     return apiUpload<LessonFile[]>(`/lessons/${lessonId}/files`, form);
   }
-  // Direct to Vercel Blob: the API only hands out a one-file token, then records the result.
+  // Direct to Vercel Blob: the API checks the file and signs a one-file upload link, then records the result.
   // This skips the API's request size limit, so large files work.
-  const { put } = await import("@vercel/blob/client");
+  const { uploadPresigned } = await import("@vercel/blob/client");
+  const token = tokenStore.get();
   const created: LessonFile[] = [];
   for (const f of files) {
     if (f.size > storage.maxMb * 1024 * 1024) throw new ApiError(400, `“${f.name}” is over ${storage.maxMb} MB.`);
-    const t = await api<{ token: string; pathname: string; contentType: string; access: "public" | "private" }>(`/lessons/${lessonId}/files/upload-token`, {
+    const t = await api<{ pathname: string; contentType: string; access: "public" | "private" }>(`/lessons/${lessonId}/files/upload-token`, {
       body: { name: f.name, size: f.size },
     });
     try {
-      await put(t.pathname, f, { access: t.access, token: t.token, contentType: t.contentType, multipart: f.size > 8 * 1024 * 1024 });
+      await uploadPresigned(t.pathname, f, {
+        access: t.access,
+        contentType: t.contentType,
+        handleUploadUrl: new URL(`${BASE}/lessons/${lessonId}/files/presign`, window.location.origin).toString(),
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
     } catch (e) {
       throw new ApiError(400, `Couldn't upload “${f.name}”: ${e instanceof Error ? e.message : "upload failed"}`);
     }
