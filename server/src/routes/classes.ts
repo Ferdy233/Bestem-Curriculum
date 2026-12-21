@@ -1,0 +1,274 @@
+import { Router } from "express";
+import { z } from "zod";
+import { assertClassAccess, assertClassEditable, h, HttpError, isAdmin, lockReason, parse, prisma, zDate, zId, zOptDate } from "../lib.js";
+
+export const classesRouter = Router();
+
+const classInput = z.object({
+  name: z.string().trim().min(1),
+  termId: zId,
+  schoolId: zId,
+  levelId: zId,
+  instructorId: zId.nullable().optional(),
+  startDate: zDate,
+  endDate: zOptDate,
+  schedule: z.string().default(""),
+  location: z.string().default(""),
+});
+
+classesRouter.get(
+  "/classes",
+  h(async (req, res) => {
+    const q = req.query as Record<string, string | undefined>;
+    const classes = await prisma.class.findMany({
+      where: {
+        ...(q.termId ? { termId: q.termId } : {}),
+        ...(q.schoolId ? { schoolId: q.schoolId } : {}),
+        ...(q.instructorId ? { instructorId: q.instructorId } : {}),
+        ...(isAdmin(req) ? {} : { instructorId: req.user!.id }), // last, so filters can't widen it
+      },
+      orderBy: [{ term: { startDate: "desc" } }, { name: "asc" }],
+      include: {
+        term: { select: { id: true, name: true, academicYear: true, status: true } },
+        school: { select: { id: true, name: true } },
+        level: { select: { id: true, name: true, program: { select: { id: true, name: true } } } },
+        instructor: { select: { id: true, name: true } },
+        slots: { select: { dayOfWeek: true, startTime: true, endTime: true }, orderBy: [{ dayOfWeek: "asc" }, { startTime: "asc" }] },
+        _count: { select: { enrollments: { where: { status: "ACTIVE" } }, sessions: { where: { status: "COMPLETED" } } } },
+      },
+    });
+    res.json(classes);
+  }),
+);
+
+classesRouter.get(
+  "/classes/:id",
+  h(async (req, res) => {
+    await assertClassAccess(req, req.params.id);
+    const cls = await prisma.class.findUniqueOrThrow({
+      where: { id: req.params.id },
+      include: {
+        term: true,
+        school: { select: { id: true, name: true } },
+        level: {
+          include: {
+            program: { select: { id: true, name: true } },
+            modules: { orderBy: { position: "asc" }, include: { lessons: { orderBy: { position: "asc" } } } },
+          },
+        },
+        instructor: { select: { id: true, name: true } },
+        enrollments: {
+          include: { student: { select: { id: true, firstName: true, lastName: true, guardianName: true, guardianPhone: true } } },
+          orderBy: [{ student: { lastName: "asc" } }, { student: { firstName: "asc" } }],
+        },
+      },
+    });
+    res.json({ ...cls, lockReason: lockReason(cls, isAdmin(req)) });
+  }),
+);
+
+async function assertOpenTerm(termId: string | undefined) {
+  if (!termId) return;
+  const t = await prisma.term.findUnique({ where: { id: termId } });
+  if (!t) throw new HttpError(400, "Unknown term");
+  if (t.status === "CLOSED") throw new HttpError(400, "That term is closed");
+}
+
+/** Admins create any class; instructors create classes they teach themselves. */
+classesRouter.post(
+  "/classes",
+  h(async (req, res) => {
+    const d = parse(classInput, req.body);
+    await assertOpenTerm(d.termId);
+    const data = isAdmin(req) ? d : { ...d, instructorId: req.user!.id };
+    res.status(201).json(await prisma.class.create({ data }));
+  }),
+);
+
+/** Instructors may edit their own classes but not hand them to someone else. */
+classesRouter.patch(
+  "/classes/:id",
+  h(async (req, res) => {
+    await assertClassAccess(req, req.params.id);
+    const d = parse(classInput.partial(), req.body);
+    if (!isAdmin(req)) {
+      if (d.instructorId !== undefined && d.instructorId !== req.user!.id) throw new HttpError(403, "Only admins can reassign a class");
+      delete d.instructorId;
+    }
+    if (d.termId) await assertOpenTerm(d.termId);
+    res.json(await prisma.class.update({ where: { id: req.params.id }, data: d }));
+  }),
+);
+
+/** Admins delete any class; instructors only an empty class they created by mistake. */
+classesRouter.delete(
+  "/classes/:id",
+  h(async (req, res) => {
+    await assertClassAccess(req, req.params.id);
+    if (!isAdmin(req)) {
+      const c = await prisma.class.findUniqueOrThrow({
+        where: { id: req.params.id },
+        select: { _count: { select: { enrollments: true, assessments: true, sessions: { where: { OR: [{ report: { isNot: null } }, { attendance: { some: {} } }] } } } } },
+      });
+      if (c._count.enrollments || c._count.assessments || c._count.sessions) {
+        throw new HttpError(409, "This class already has students or records. Ask an admin to remove it.");
+      }
+    }
+    await prisma.class.delete({ where: { id: req.params.id } });
+    res.status(204).end();
+  }),
+);
+
+// ---------- Enrolment (admin or the class's instructor) ----------
+
+classesRouter.post(
+  "/classes/:id/enrollments",
+  h(async (req, res) => {
+    await assertClassAccess(req, req.params.id);
+    const { studentIds } = parse(z.object({ studentIds: z.array(zId).min(1) }), req.body);
+    await prisma.enrollment.createMany({
+      data: studentIds.map((studentId) => ({ classId: req.params.id, studentId })),
+      skipDuplicates: true,
+    });
+    // Re-activate anyone previously withdrawn.
+    await prisma.enrollment.updateMany({
+      where: { classId: req.params.id, studentId: { in: studentIds }, status: "WITHDRAWN" },
+      data: { status: "ACTIVE" },
+    });
+    res.status(201).json({ ok: true });
+  }),
+);
+async function assertEnrollmentAccess(req: Parameters<typeof isAdmin>[0], enrollmentId: string) {
+  const e = await prisma.enrollment.findUnique({ where: { id: enrollmentId }, select: { classId: true } });
+  if (!e) throw new HttpError(404, "Enrolment not found");
+  await assertClassAccess(req, e.classId);
+}
+
+classesRouter.patch(
+  "/enrollments/:id",
+  h(async (req, res) => {
+    await assertEnrollmentAccess(req, req.params.id);
+    const { status } = parse(z.object({ status: z.enum(["ACTIVE", "COMPLETED", "WITHDRAWN"]) }), req.body);
+    res.json(await prisma.enrollment.update({ where: { id: req.params.id }, data: { status } }));
+  }),
+);
+classesRouter.delete(
+  "/enrollments/:id",
+  h(async (req, res) => {
+    await assertEnrollmentAccess(req, req.params.id);
+    // Removing someone deletes their records for this class; instructors must withdraw instead once there's data.
+    if (!isAdmin(req)) {
+      const e = await prisma.enrollment.findUniqueOrThrow({ where: { id: req.params.id } });
+      const data =
+        (await prisma.attendance.count({ where: { studentId: e.studentId, session: { classId: e.classId } } })) +
+        (await prisma.grade.count({ where: { studentId: e.studentId, assessment: { classId: e.classId } } }));
+      if (data) throw new HttpError(409, "This student has attendance or grades in this class. Set them to Withdrawn instead.");
+    }
+    await prisma.enrollment.delete({ where: { id: req.params.id } });
+    res.status(204).end();
+  }),
+);
+
+// ---------- Sessions & attendance (admin or the class instructor) ----------
+
+const sessionInput = z.object({
+  date: zDate,
+  startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
+  endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
+  lessonId: zId.nullable().optional(),
+  notes: z.string().default(""),
+});
+
+async function assertLessonInClass(classId: string, lessonId: string | null | undefined) {
+  if (!lessonId) return;
+  const cls = await prisma.class.findUniqueOrThrow({ where: { id: classId }, select: { levelId: true } });
+  const ok = await prisma.lesson.count({ where: { id: lessonId, module: { levelId: cls.levelId } } });
+  if (!ok) throw new HttpError(400, "That lesson isn't part of this class's level");
+}
+
+async function sessionClassId(sessionId: string) {
+  const s = await prisma.session.findUnique({ where: { id: sessionId }, select: { classId: true } });
+  if (!s) throw new HttpError(404, "Session not found");
+  return s.classId;
+}
+
+classesRouter.get(
+  "/classes/:id/sessions",
+  h(async (req, res) => {
+    await assertClassAccess(req, req.params.id);
+    res.json(
+      await prisma.session.findMany({
+        where: { classId: req.params.id },
+        orderBy: { date: "desc" },
+        include: {
+          lesson: { select: { id: true, title: true, module: { select: { name: true } } } },
+          attendance: true,
+          instructor: { select: { id: true, name: true } },
+          report: { select: { id: true, status: true } },
+        },
+      }),
+    );
+  }),
+);
+
+classesRouter.post(
+  "/classes/:id/sessions",
+  h(async (req, res) => {
+    await assertClassEditable(req, req.params.id);
+    const d = parse(sessionInput, req.body);
+    await assertLessonInClass(req.params.id, d.lessonId);
+    res.status(201).json(await prisma.session.create({ data: { ...d, classId: req.params.id, instructorId: req.user!.id, isException: true } }));
+  }),
+);
+
+classesRouter.patch(
+  "/sessions/:id",
+  h(async (req, res) => {
+    const classId = await sessionClassId(req.params.id);
+    await assertClassEditable(req, classId);
+    const d = parse(sessionInput.partial(), req.body);
+    await assertLessonInClass(classId, d.lessonId);
+    res.json(await prisma.session.update({ where: { id: req.params.id }, data: d }));
+  }),
+);
+
+classesRouter.delete(
+  "/sessions/:id",
+  h(async (req, res) => {
+    await assertClassEditable(req, await sessionClassId(req.params.id));
+    await prisma.session.delete({ where: { id: req.params.id } });
+    res.status(204).end();
+  }),
+);
+
+classesRouter.put(
+  "/sessions/:id/attendance",
+  h(async (req, res) => {
+    const classId = await sessionClassId(req.params.id);
+    await assertClassEditable(req, classId);
+    const { records } = parse(
+      z.object({
+        records: z.array(z.object({ studentId: zId, status: z.enum(["PRESENT", "LATE", "ABSENT", "EXCUSED"]).nullable() })),
+      }),
+      req.body,
+    );
+    const enrolled = new Set(
+      (await prisma.enrollment.findMany({ where: { classId }, select: { studentId: true } })).map((e) => e.studentId),
+    );
+    const bad = records.find((r) => !enrolled.has(r.studentId));
+    if (bad) throw new HttpError(400, "A student in the list isn't enrolled in this class");
+
+    await prisma.$transaction(
+      records.map((r) =>
+        r.status
+          ? prisma.attendance.upsert({
+              where: { sessionId_studentId: { sessionId: req.params.id, studentId: r.studentId } },
+              create: { sessionId: req.params.id, studentId: r.studentId, status: r.status },
+              update: { status: r.status },
+            })
+          : prisma.attendance.deleteMany({ where: { sessionId: req.params.id, studentId: r.studentId } }),
+      ),
+    );
+    res.json({ ok: true });
+  }),
+);

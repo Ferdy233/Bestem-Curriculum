@@ -1,0 +1,16 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: bestem-curriculum-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: bestem
+      POSTGRES_PASSWORD: bestem_dev_password
+      POSTGRES_DB: bestem_curriculum
+    ports:
+      - "5433:5432"
+    volumes:
+      - bestem_curriculum_data:/var/lib/postgresql/data
+
+volumes:
+  bestem_curriculum_data:

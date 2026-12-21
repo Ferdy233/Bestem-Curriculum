@@ -1,0 +1,444 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  INSTRUCTOR
+}
+
+enum EnrollmentStatus {
+  ACTIVE
+  COMPLETED
+  WITHDRAWN
+}
+
+enum AttendanceStatus {
+  PRESENT
+  LATE
+  ABSENT
+  EXCUSED
+}
+
+enum TermStatus {
+  OPEN
+  CLOSED
+}
+
+/// Results workflow for a class: instructor submits, admin publishes.
+enum ResultsStatus {
+  DRAFT
+  SUBMITTED
+  PUBLISHED
+}
+
+enum SessionStatus {
+  SCHEDULED
+  COMPLETED
+  CANCELLED
+}
+
+enum ReportStatus {
+  SUBMITTED
+  APPROVED
+  CHANGES_REQUESTED
+}
+
+enum EmailStatus {
+  SENT
+  FAILED
+  LOGGED
+  SKIPPED
+}
+
+enum StudentStatus {
+  ACTIVE
+  INACTIVE
+  GRADUATED
+}
+
+enum Gender {
+  FEMALE
+  MALE
+  UNSPECIFIED
+}
+
+// ---------- Academic calendar & grading setup ----------
+
+model Term {
+  id           String     @id @default(cuid())
+  name         String
+  academicYear String
+  startDate    DateTime
+  endDate      DateTime
+  isCurrent    Boolean    @default(false)
+  status       TermStatus @default(OPEN)
+  createdAt    DateTime   @default(now())
+  classes      Class[]
+}
+
+/// e.g. Classwork 30%, Projects 30%, End-of-term exam 40%.
+model AssessmentCategory {
+  id          String       @id @default(cuid())
+  name        String
+  weight      Float
+  position    Int          @default(0)
+  assessments Assessment[]
+}
+
+/// Grading scale: a score >= minScore (percent) earns this grade.
+model GradeBand {
+  id       String @id @default(cuid())
+  grade    String
+  minScore Float
+  remark   String @default("")
+}
+
+/// Single-row table of organisation-wide settings.
+model Setting {
+  id             Int     @id @default(1)
+  schoolName     String  @default("BeSTEM Innovation Hub")
+  schoolAddress  String  @default("43 Bathur Street, East Legon, Accra")
+  showPositions  Boolean @default(true)
+  reportFootnote String  @default("")
+
+  // Email reminders to instructors (times are local, see APP_TIMEZONE)
+  remindersEnabled      Boolean @default(true)
+  dailyDigestTime       String  @default("06:30")
+  reminderMinutesBefore Int     @default(60)
+  reportReminders       Boolean @default(true)
+}
+
+model User {
+  id             String          @id @default(cuid())
+  name           String
+  email          String          @unique
+  passwordHash   String
+  role           Role            @default(INSTRUCTOR)
+  active         Boolean         @default(true)
+  phone          String          @default("")
+  emailReminders Boolean         @default(true)
+  createdAt      DateTime        @default(now())
+  classes        Class[]
+  sessions       Session[]       @relation("SessionInstructor")
+  slots          TimetableSlot[] @relation("SlotInstructor")
+  reports        SessionReport[] @relation("ReportAuthor")
+  reviews        SessionReport[] @relation("ReportReviewer")
+  events         Event[]         @relation("EventInstructors")
+  eventsCreated  Event[]         @relation("EventCreator")
+  filesUploaded  LessonFile[]    @relation("FileUploader")
+}
+
+// ---------- Curriculum ----------
+
+model Program {
+  id          String   @id @default(cuid())
+  name        String
+  description String   @default("")
+  published   Boolean  @default(false)
+  position    Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  levels      Level[]
+}
+
+model Level {
+  id            String   @id @default(cuid())
+  programId     String
+  program       Program  @relation(fields: [programId], references: [id], onDelete: Cascade)
+  name          String
+  description   String   @default("")
+  ageGroup      String   @default("")
+  durationWeeks Int      @default(12)
+  position      Int      @default(0)
+  modules       Module[]
+  classes       Class[]
+}
+
+model Module {
+  id          String       @id @default(cuid())
+  levelId     String
+  level       Level        @relation(fields: [levelId], references: [id], onDelete: Cascade)
+  name        String
+  description String       @default("")
+  startWeek   Int          @default(1)
+  endWeek     Int          @default(1)
+  position    Int          @default(0)
+  lessons     Lesson[]
+  assessments Assessment[]
+}
+
+model Lesson {
+  id              String       @id @default(cuid())
+  moduleId        String
+  module          Module       @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  title           String
+  objectives      String       @default("")
+  materials       String       @default("")
+  activities      String       @default("")
+  durationMinutes Int          @default(60)
+  position        Int          @default(0)
+  sessions        Session[]
+  files           LessonFile[]
+}
+
+/// A file attached to a lesson (lesson plan, slides, worksheet…). The bytes live in UPLOAD_DIR under storedName.
+model LessonFile {
+  id           String   @id @default(cuid())
+  lessonId     String
+  lesson       Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  name         String
+  storedName   String   @unique
+  mimeType     String
+  size         Int
+  uploadedById String?
+  uploadedBy   User?    @relation("FileUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now())
+
+  @@index([lessonId])
+}
+
+// ---------- People & classes ----------
+
+model Student {
+  id            String        @id @default(cuid())
+  admissionNo   String?       @unique
+  firstName     String
+  lastName      String
+  gender        Gender        @default(UNSPECIFIED)
+  status        StudentStatus @default(ACTIVE)
+  dateOfBirth   DateTime?
+  school        String        @default("")
+  guardianName  String        @default("")
+  guardianPhone String        @default("")
+  guardianEmail String        @default("")
+  notes         String        @default("")
+  createdAt     DateTime      @default(now())
+  enrollments   Enrollment[]
+  attendance    Attendance[]
+  grades        Grade[]
+  results       TermResult[]
+}
+
+model Class {
+  id            String          @id @default(cuid())
+  name          String
+  termId        String?
+  term          Term?           @relation(fields: [termId], references: [id], onDelete: Restrict)
+  resultsStatus ResultsStatus   @default(DRAFT)
+  submittedAt   DateTime?
+  publishedAt   DateTime?
+  schoolId      String?
+  school        School?         @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  levelId       String
+  level         Level           @relation(fields: [levelId], references: [id], onDelete: Restrict)
+  instructorId  String?
+  instructor    User?           @relation(fields: [instructorId], references: [id], onDelete: SetNull)
+  startDate     DateTime
+  endDate       DateTime?
+  schedule      String          @default("")
+  location      String          @default("")
+  createdAt     DateTime        @default(now())
+  enrollments   Enrollment[]
+  sessions      Session[]
+  assessments   Assessment[]
+  results       TermResult[]
+  slots         TimetableSlot[]
+}
+
+model Enrollment {
+  id         String           @id @default(cuid())
+  classId    String
+  class      Class            @relation(fields: [classId], references: [id], onDelete: Cascade)
+  studentId  String
+  student    Student          @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  status     EnrollmentStatus @default(ACTIVE)
+  enrolledAt DateTime         @default(now())
+
+  @@unique([classId, studentId])
+}
+
+// ---------- Progress & assessment ----------
+
+/// A dated class meeting. Generated from a timetable slot or added one-off.
+/// date is the local calendar date stored as UTC midnight; times are local "HH:MM".
+model Session {
+  id           String         @id @default(cuid())
+  classId      String
+  class        Class          @relation(fields: [classId], references: [id], onDelete: Cascade)
+  date         DateTime
+  startTime    String?
+  endTime      String?
+  instructorId String?
+  instructor   User?          @relation("SessionInstructor", fields: [instructorId], references: [id], onDelete: SetNull)
+  slotId       String?
+  slot         TimetableSlot? @relation(fields: [slotId], references: [id], onDelete: SetNull)
+  /// true once an admin moved/edited this occurrence, so regenerating the slot leaves it alone
+  isException  Boolean        @default(false)
+  status       SessionStatus  @default(SCHEDULED)
+  cancelReason String         @default("")
+  lessonId     String?
+  lesson       Lesson?        @relation(fields: [lessonId], references: [id], onDelete: SetNull)
+  notes        String         @default("")
+  attendance   Attendance[]
+  report       SessionReport?
+
+  @@index([date])
+  @@index([instructorId, date])
+}
+
+model Attendance {
+  id        String           @id @default(cuid())
+  sessionId String
+  session   Session          @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  studentId String
+  student   Student          @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  status    AttendanceStatus
+
+  @@unique([sessionId, studentId])
+}
+
+model Assessment {
+  id         String              @id @default(cuid())
+  classId    String
+  class      Class               @relation(fields: [classId], references: [id], onDelete: Cascade)
+  moduleId   String?
+  module     Module?             @relation(fields: [moduleId], references: [id], onDelete: SetNull)
+  categoryId String?
+  category   AssessmentCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  title      String
+  maxScore   Float               @default(100)
+  date       DateTime?
+  grades     Grade[]
+}
+
+model Grade {
+  id           String     @id @default(cuid())
+  assessmentId String
+  assessment   Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  studentId    String
+  student      Student    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  score        Float
+  comment      String     @default("")
+
+  @@unique([assessmentId, studentId])
+}
+
+/// One student's result for one class (term). Remarks are editable while results are in draft;
+/// the score fields are a frozen snapshot written when an admin publishes the class's results.
+model TermResult {
+  id               String    @id @default(cuid())
+  classId          String
+  class            Class     @relation(fields: [classId], references: [id], onDelete: Cascade)
+  studentId        String
+  student          Student   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  instructorRemark String    @default("")
+  adminRemark      String    @default("")
+  finalScore       Float?
+  grade            String?
+  gradeRemark      String?
+  position         Int?
+  classSize        Int?
+  attendanceRate   Float?
+  breakdown        Json?
+  publishedAt      DateTime?
+
+  @@unique([classId, studentId])
+}
+
+// ---------- Schools, timetable, reports, email ----------
+
+/// A partner school (or BeSTEM's own centre) where classes are held.
+model School {
+  id           String   @id @default(cuid())
+  name         String   @unique
+  area         String   @default("")
+  address      String   @default("")
+  contactName  String   @default("")
+  contactPhone String   @default("")
+  contactEmail String   @default("")
+  notes        String   @default("")
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  classes      Class[]
+  events       Event[]  @relation("EventSchools")
+}
+
+/// A weekly recurring session, e.g. Mondays 10:00–11:30. Generates dated Sessions between startDate and endDate.
+model TimetableSlot {
+  id           String    @id @default(cuid())
+  classId      String
+  class        Class     @relation(fields: [classId], references: [id], onDelete: Cascade)
+  instructorId String?
+  instructor   User?     @relation("SlotInstructor", fields: [instructorId], references: [id], onDelete: SetNull)
+  dayOfWeek    Int // 0 = Sunday … 6 = Saturday
+  startTime    String
+  endTime      String
+  startDate    DateTime
+  endDate      DateTime
+  location     String    @default("")
+  createdAt    DateTime  @default(now())
+  sessions     Session[]
+}
+
+/// What an instructor taught in a session, reviewed by an admin.
+model SessionReport {
+  id            String       @id @default(cuid())
+  sessionId     String       @unique
+  session       Session      @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  authorId      String?
+  author        User?        @relation("ReportAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  summary       String
+  challenges    String       @default("")
+  nextSteps     String       @default("")
+  status        ReportStatus @default(SUBMITTED)
+  reviewComment String       @default("")
+  reviewedById  String?
+  reviewedBy    User?        @relation("ReportReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt    DateTime?
+  submittedAt   DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@index([status])
+}
+
+/// Every email the system sends (or would send). dedupeKey stops automatic reminders going out twice.
+model EmailLog {
+  id        String      @id @default(cuid())
+  to        String
+  subject   String
+  kind      String
+  status    EmailStatus
+  error     String      @default("")
+  dedupeKey String?     @unique
+  createdAt DateTime    @default(now())
+
+  @@index([createdAt])
+}
+
+/// A one-off event (competition, exhibition, workshop, visit…) that schools and instructors are invited to.
+/// Admins send reminder emails by hand from the Events page.
+model Event {
+  id             String    @id @default(cuid())
+  title          String
+  description    String    @default("")
+  /// Local calendar date stored as UTC midnight, like Session.date
+  date           DateTime
+  startTime      String?
+  endTime        String?
+  location       String    @default("")
+  schools        School[]  @relation("EventSchools")
+  instructors    User[]    @relation("EventInstructors")
+  createdById    String?
+  createdBy      User?     @relation("EventCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  lastReminderAt DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([date])
+}

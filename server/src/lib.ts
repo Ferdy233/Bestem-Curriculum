@@ -1,0 +1,118 @@
+import { PrismaClient, Role } from "@prisma/client";
+import type { NextFunction, Request, Response, RequestHandler } from "express";
+import jwt from "jsonwebtoken";
+import { z, ZodError, type ZodTypeAny } from "zod";
+
+export const prisma = new PrismaClient();
+
+const JWT_SECRET = process.env.JWT_SECRET ?? "";
+if (!JWT_SECRET || JWT_SECRET.length < 16) {
+  throw new Error("JWT_SECRET must be set in server/.env (at least 16 characters).");
+}
+
+export class HttpError extends Error {
+  constructor(public status: number, message: string, public code?: string) {
+    super(message);
+  }
+}
+
+export type AuthUser = { id: string; role: Role; name: string; email: string };
+
+declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace
+  namespace Express {
+    interface Request {
+      user?: AuthUser;
+    }
+  }
+}
+
+/** Wraps async route handlers so thrown errors reach the error middleware. */
+export const h =
+  (fn: (req: Request, res: Response) => Promise<unknown>): RequestHandler =>
+  (req, res, next) =>
+    fn(req, res).catch(next);
+
+export const parse = <T extends ZodTypeAny>(schema: T, data: unknown): z.infer<T> => schema.parse(data);
+
+export function signToken(user: AuthUser) {
+  return jwt.sign({ sub: user.id }, JWT_SECRET, { expiresIn: "12h" });
+}
+
+async function loadUser(req: Request) {
+  const header = req.headers.authorization ?? "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+  if (!token) throw new HttpError(401, "Not signed in");
+  let sub: string;
+  try {
+    sub = (jwt.verify(token, JWT_SECRET) as { sub: string }).sub;
+  } catch {
+    throw new HttpError(401, "Session expired, please sign in again");
+  }
+  const user = await prisma.user.findUnique({ where: { id: sub } });
+  if (!user || !user.active) throw new HttpError(401, "Account not active");
+  req.user = { id: user.id, role: user.role, name: user.name, email: user.email };
+}
+
+export const authenticate: RequestHandler = (req, _res, next) => {
+  loadUser(req).then(() => next(), next);
+};
+
+export const requireAdmin: RequestHandler = (req, _res, next) => {
+  if (req.user?.role !== "ADMIN") return next(new HttpError(403, "Admins only"));
+  next();
+};
+
+export const isAdmin = (req: Request) => req.user?.role === "ADMIN";
+
+/** Throws unless the user is an admin or the instructor of the class. */
+export async function assertClassAccess(req: Request, classId: string) {
+  const cls = await prisma.class.findUnique({
+    where: { id: classId },
+    select: { id: true, instructorId: true, resultsStatus: true, term: { select: { status: true } } },
+  });
+  if (!cls) throw new HttpError(404, "Class not found");
+  if (!isAdmin(req) && cls.instructorId !== req.user!.id) throw new HttpError(403, "Not your class");
+  return cls;
+}
+
+/**
+ * Why a class's records (sessions, attendance, assessments, grades, remarks) can't be changed, or null.
+ * Closed term: nobody. Published results: nobody until an admin returns them to draft.
+ * Submitted for approval: only admins.
+ */
+export function lockReason(
+  cls: { resultsStatus: string; term: { status: string } | null },
+  admin: boolean,
+): string | null {
+  if (cls.term?.status === "CLOSED") return "This term is closed. An admin must reopen it before records can change.";
+  if (cls.resultsStatus === "PUBLISHED") return "Results for this class are published. An admin must return them to draft first.";
+  if (cls.resultsStatus === "SUBMITTED" && !admin) return "Results were submitted for approval. Ask an admin to return them if changes are needed.";
+  return null;
+}
+
+/** Access check plus lock check, for anything that changes a class's records. */
+export async function assertClassEditable(req: Request, classId: string) {
+  const cls = await assertClassAccess(req, classId);
+  const reason = lockReason(cls, isAdmin(req));
+  if (reason) throw new HttpError(423, reason);
+  return cls;
+}
+
+export const errorHandler = (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  if (err instanceof ZodError) {
+    return res.status(400).json({ error: err.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ") });
+  }
+  if (err instanceof HttpError) return res.status(err.status).json({ error: err.message, code: err.code });
+  const code = (err as { code?: string })?.code;
+  if (code === "P2002") return res.status(409).json({ error: "That record already exists" });
+  if (code === "P2025") return res.status(404).json({ error: "Not found" });
+  if (code === "P2003") return res.status(409).json({ error: "This record is still in use by other records" });
+  console.error(err);
+  res.status(500).json({ error: "Something went wrong" });
+};
+
+// Common field schemas
+export const zDate = z.coerce.date();
+export const zOptDate = z.union([z.coerce.date(), z.literal("").transform(() => null), z.null()]).optional();
+export const zId = z.string().min(1);

@@ -1,0 +1,428 @@
+const TOKEN_KEY = "bestem_token";
+
+export const tokenStore = {
+  get: () => localStorage.getItem(TOKEN_KEY),
+  set: (t: string) => localStorage.setItem(TOKEN_KEY, t),
+  clear: () => localStorage.removeItem(TOKEN_KEY),
+};
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string, public code?: string, public data?: unknown) {
+    super(message);
+  }
+}
+
+const BASE = import.meta.env.VITE_API_URL ?? "/api";
+
+export async function api<T = unknown>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+  const token = tokenStore.get();
+  const res = await fetch(BASE + path, {
+    method: opts.method ?? (opts.body ? "POST" : "GET"),
+    headers: {
+      ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+  });
+  if (res.status === 401 && token) {
+    tokenStore.clear();
+    window.dispatchEvent(new Event("bestem:logout"));
+  }
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? `Request failed (${res.status})`, data?.code, data);
+  return data as T;
+}
+
+// ---------- Types (mirror server responses) ----------
+
+export type Role = "ADMIN" | "INSTRUCTOR";
+export type User = { id: string; name: string; email: string; role: Role; active?: boolean; phone?: string; emailReminders?: boolean; _count?: { classes: number } };
+
+export type Lesson = {
+  id: string;
+  moduleId: string;
+  title: string;
+  objectives: string;
+  materials: string;
+  activities: string;
+  durationMinutes: number;
+  position: number;
+  files?: LessonFile[];
+};
+export type Module = {
+  id: string;
+  levelId: string;
+  name: string;
+  description: string;
+  startWeek: number;
+  endWeek: number;
+  position: number;
+  lessons: Lesson[];
+};
+export type Level = {
+  id: string;
+  programId: string;
+  name: string;
+  description: string;
+  ageGroup: string;
+  durationWeeks: number;
+  position: number;
+  modules: Module[];
+  _count?: { classes: number };
+};
+export type Program = {
+  id: string;
+  name: string;
+  description: string;
+  published: boolean;
+  position: number;
+  levels: Level[];
+};
+export type ProgramSummary = Omit<Program, "levels"> & {
+  levels: { id: string; name: string; _count: { modules: number; classes: number } }[];
+};
+
+export type Gender = "FEMALE" | "MALE" | "UNSPECIFIED";
+export type StudentStatus = "ACTIVE" | "INACTIVE" | "GRADUATED";
+export type Student = {
+  id: string;
+  admissionNo: string | null;
+  firstName: string;
+  lastName: string;
+  gender: Gender;
+  status: StudentStatus;
+  dateOfBirth: string | null;
+  school: string;
+  guardianName: string;
+  guardianPhone: string;
+  guardianEmail: string;
+  notes: string;
+};
+
+export type EnrollmentStatus = "ACTIVE" | "COMPLETED" | "WITHDRAWN";
+export type AttendanceStatus = "PRESENT" | "LATE" | "ABSENT" | "EXCUSED";
+
+export type TermStatus = "OPEN" | "CLOSED";
+export type Term = {
+  id: string;
+  name: string;
+  academicYear: string;
+  startDate: string;
+  endDate: string;
+  isCurrent: boolean;
+  status: TermStatus;
+  _count?: { classes: number };
+};
+export const termLabel = (t: { name: string; academicYear: string } | null | undefined) => (t ? `${t.name} · ${t.academicYear}` : "No term");
+
+export type ResultsStatus = "DRAFT" | "SUBMITTED" | "PUBLISHED";
+
+export type ClassSummary = {
+  id: string;
+  name: string;
+  termId: string | null;
+  term: Pick<Term, "id" | "name" | "academicYear" | "status"> | null;
+  schoolId: string | null;
+  school: { id: string; name: string } | null;
+  slots?: { dayOfWeek: number; startTime: string; endTime: string }[];
+  resultsStatus: ResultsStatus;
+  startDate: string;
+  endDate: string | null;
+  schedule: string;
+  location: string;
+  levelId: string;
+  instructorId: string | null;
+  level: { id: string; name: string; program: { id: string; name: string } };
+  instructor: { id: string; name: string } | null;
+  _count: { enrollments: number; sessions: number };
+};
+
+export type ClassDetail = Omit<ClassSummary, "_count" | "level" | "term"> & {
+  term: Term | null;
+  lockReason: string | null;
+  level: Level & { program: { id: string; name: string } };
+  enrollments: {
+    id: string;
+    studentId: string;
+    status: EnrollmentStatus;
+    enrolledAt: string;
+    student: Pick<Student, "id" | "firstName" | "lastName" | "guardianName" | "guardianPhone">;
+  }[];
+};
+
+export type SessionStatus = "SCHEDULED" | "COMPLETED" | "CANCELLED";
+export type ReportStatus = "SUBMITTED" | "APPROVED" | "CHANGES_REQUESTED";
+export type Session = {
+  id: string;
+  date: string;
+  startTime: string | null;
+  endTime: string | null;
+  status: SessionStatus;
+  cancelReason: string;
+  instructor?: { id: string; name: string } | null;
+  report?: { id: string; status: ReportStatus } | null;
+  notes: string;
+  lessonId: string | null;
+  lesson: { id: string; title: string; module: { name: string } } | null;
+  attendance: { studentId: string; status: AttendanceStatus }[];
+};
+
+export type Assessment = {
+  id: string;
+  title: string;
+  maxScore: number;
+  date: string | null;
+  moduleId: string | null;
+  module: { id: string; name: string } | null;
+  categoryId: string | null;
+  category: { id: string; name: string; weight: number } | null;
+  grades: { studentId: string; score: number; comment: string }[];
+};
+
+export type Progress = {
+  sessions: number;
+  assessments: number;
+  coverage: { covered: number; total: number; modules: { id: string; name: string; totalLessons: number; coveredLessons: number }[] };
+  students: {
+    enrollmentId: string;
+    status: EnrollmentStatus;
+    student: { id: string; firstName: string; lastName: string };
+    attendance: Record<AttendanceStatus, number> & { recorded: number; rate: number | null };
+    assessmentsGraded: number;
+    averageGrade: number | null;
+  }[];
+};
+
+export type Category = { id: string; name: string; weight: number; position: number; _count?: { assessments: number } };
+export type GradeBand = { id?: string; grade: string; minScore: number; remark: string };
+export type Settings = {
+  settings: {
+    schoolName: string;
+    schoolAddress: string;
+    showPositions: boolean;
+    reportFootnote: string;
+    remindersEnabled: boolean;
+    dailyDigestTime: string;
+    reminderMinutesBefore: number;
+    reportReminders: boolean;
+  };
+  categories: Category[];
+  bands: GradeBand[];
+  mail: { configured: boolean; timezone: string };
+};
+export type EmailLog = { id: string; to: string; subject: string; kind: string; status: "SENT" | "FAILED" | "LOGGED" | "SKIPPED"; error: string; createdAt: string };
+
+export type ResultRow = {
+  student: { id: string; firstName: string; lastName: string; admissionNo: string | null; gender: Gender };
+  enrollmentStatus: EnrollmentStatus;
+  assessments: { id: string; title: string; category: string | null; module: string | null; score: number | null; maxScore: number; percent: number | null; comment: string }[];
+  categories: { id: string; name: string; weight: number; score: number | null }[];
+  missing: number;
+  finalScore: number | null;
+  grade: string | null;
+  gradeRemark: string | null;
+  position: number | null;
+  classSize: number;
+  attendanceRate: number | null;
+  instructorRemark: string;
+  adminRemark: string;
+};
+export type ClassResults = {
+  classInfo: {
+    id: string;
+    name: string;
+    resultsStatus: ResultsStatus;
+    submittedAt: string | null;
+    publishedAt: string | null;
+    term: Term | null;
+    level: { id: string; name: string; program: { id: string; name: string } };
+    instructor: { id: string; name: string } | null;
+  };
+  groups: { id: string; name: string; weight: number }[];
+  uncountedAssessments: number;
+  assessmentCount: number;
+  classAverage: number | null;
+  rows: ResultRow[];
+  frozen: boolean;
+  lockReason: string | null;
+};
+
+export type School = {
+  id: string;
+  name: string;
+  area: string;
+  address: string;
+  contactName: string;
+  contactPhone: string;
+  contactEmail: string;
+  notes: string;
+  active: boolean;
+  classCount?: number;
+  currentClasses?: number;
+  currentStudents?: number;
+  instructorCount?: number;
+};
+
+export type Slot = {
+  id: string;
+  classId: string;
+  instructorId: string | null;
+  dayOfWeek: number;
+  startTime: string;
+  endTime: string;
+  startDate: string;
+  endDate: string;
+  location: string;
+  class: {
+    id: string;
+    name: string;
+    school: { id: string; name: string } | null;
+    level: { name: string };
+    term: { id: string; name: string; academicYear: string } | null;
+    instructor: { id: string; name: string } | null;
+  };
+  instructor: { id: string; name: string } | null;
+};
+
+export type CalendarSession = {
+  id: string;
+  date: string;
+  startTime: string | null;
+  endTime: string | null;
+  status: SessionStatus;
+  cancelReason: string;
+  isException: boolean;
+  slotId: string | null;
+  instructorId: string | null;
+  class: { id: string; name: string; location: string; school: { id: string; name: string } | null; level: { name: string } };
+  instructor: { id: string; name: string } | null;
+  lesson: { title: string } | null;
+  report: { id: string; status: ReportStatus } | null;
+  _count: { attendance: number };
+};
+
+export type ReportSession = {
+  id: string;
+  date: string;
+  startTime: string | null;
+  endTime: string | null;
+  status: SessionStatus;
+  lessonId: string | null;
+  instructorId: string | null;
+  lesson: { id: string; title: string; module: { name: string } } | null;
+  instructor: { id: string; name: string } | null;
+  class: { id: string; name: string; location: string; school: { id: string; name: string } | null; level: { id: string; name: string } };
+};
+
+export type SessionReport = {
+  id: string;
+  sessionId: string;
+  summary: string;
+  challenges: string;
+  nextSteps: string;
+  status: ReportStatus;
+  reviewComment: string;
+  reviewedAt: string | null;
+  submittedAt: string;
+  author: { id?: string; name: string } | null;
+  reviewedBy: { name: string } | null;
+  session: ReportSession & { _count?: { attendance: number } };
+};
+
+export const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+export const DAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+export const reportStatusLabel: Record<ReportStatus, string> = { SUBMITTED: "Awaiting review", APPROVED: "Approved", CHANGES_REQUESTED: "Changes requested" };
+export const reportStatusTone = { SUBMITTED: "amber", APPROVED: "green", CHANGES_REQUESTED: "red" } as const;
+export const timeRange = (s: { startTime: string | null; endTime: string | null }) =>
+  s.startTime ? `${s.startTime}${s.endTime ? `–${s.endTime}` : ""}` : "";
+/** Session dates are calendar dates stored as UTC midnight: format them in UTC so they never shift a day. */
+export const fmtDay = (d: string, opts: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric", month: "short" }) =>
+  new Date(d).toLocaleDateString(undefined, { ...opts, timeZone: "UTC" });
+/** Local "YYYY-MM-DD" for a Date. */
+export const ymdLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+// ---------- Formatting helpers ----------
+
+export const fullName = (s: { firstName: string; lastName: string }) => `${s.firstName} ${s.lastName}`;
+export const fmtDate = (d: string | null | undefined) =>
+  d ? new Date(d).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—";
+export const toDateInput = (d: string | null | undefined) => (d ? new Date(d).toISOString().slice(0, 10) : "");
+export const pct = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${Math.round(v * 100)}%`);
+/** Formats a 0–100 score. */
+export const score = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${Number.isInteger(v) ? v : v.toFixed(1)}%`);
+export const ordinal = (n: number) => {
+  const s = ["th", "st", "nd", "rd"], v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+};
+export const resultsStatusLabel: Record<ResultsStatus, string> = { DRAFT: "Draft", SUBMITTED: "Awaiting approval", PUBLISHED: "Published" };
+export const resultsStatusTone = { DRAFT: "slate", SUBMITTED: "amber", PUBLISHED: "green" } as const;
+
+// ---------- Events ----------
+
+export type EventItem = {
+  id: string;
+  title: string;
+  description: string;
+  date: string;
+  startTime: string | null;
+  endTime: string | null;
+  location: string;
+  lastReminderAt: string | null;
+  createdAt: string;
+  schools: { id: string; name: string; contactName: string; contactEmail: string }[];
+  instructors: { id: string; name: string; email: string; active: boolean }[];
+  createdBy: { id: string; name: string } | null;
+};
+export type ReminderOutcome = { name: string; to?: string; status: string };
+export type ReminderResult = { sent: ReminderOutcome[]; skipped: ReminderOutcome[] };
+
+// ---------- Lesson files ----------
+
+export type LessonFile = { id: string; name: string; mimeType: string; size: number; createdAt: string; uploadedBy: { name: string } | null };
+
+/** Multipart upload (the browser sets the boundary, so no Content-Type here). */
+export async function apiUpload<T = unknown>(path: string, form: FormData): Promise<T> {
+  const token = tokenStore.get();
+  const res = await fetch(BASE + path, { method: "POST", headers: token ? { Authorization: `Bearer ${token}` } : {}, body: form });
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? `Upload failed (${res.status})`, data?.code, data);
+  return data as T;
+}
+
+const VIEWABLE = /\.(pdf|png|jpe?g|gif|webp|txt|mp3|mp4)$/i;
+export const canView = (name: string) => VIEWABLE.test(name);
+
+/**
+ * Files need the sign-in token, so they're fetched here and handed to the browser as a blob.
+ * "view" opens PDFs and images in a new tab; "download" saves the file.
+ */
+export async function openFile(file: { id: string; name: string }, mode: "view" | "download") {
+  // Open the tab first, while we still have the click: browsers block pop-ups opened after an await.
+  const tab = mode === "view" ? window.open("", "_blank") : null;
+  try {
+    const token = tokenStore.get();
+    const res = await fetch(`${BASE}/files/${file.id}${mode === "view" ? "?inline=1" : ""}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      throw new ApiError(res.status, data?.error ?? `Couldn't open the file (${res.status})`);
+    }
+    const url = URL.createObjectURL(await res.blob());
+    if (tab) tab.location.href = url;
+    else {
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = file.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  } catch (e) {
+    tab?.close();
+    throw e;
+  }
+}
+
+export const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);

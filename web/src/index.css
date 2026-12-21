@@ -1,0 +1,50 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    @apply bg-slate-50 font-sans text-slate-900 antialiased;
+    font-feature-settings: "cv11", "ss01";
+  }
+  ::selection {
+    @apply bg-brand-100 text-brand-900;
+  }
+  h1,
+  h2,
+  h3 {
+    @apply tracking-tight;
+  }
+
+  /* Data tables inside cards: style them once here. (Printed report cards keep their own look.) */
+  .card table thead {
+    @apply bg-slate-50/80;
+  }
+  .card table thead th {
+    @apply whitespace-nowrap text-[11px] font-semibold uppercase tracking-wider text-slate-500;
+  }
+  .card table tbody tr {
+    @apply transition-colors;
+  }
+
+  input[type="checkbox"],
+  input[type="radio"] {
+    @apply accent-brand-600;
+  }
+}
+
+@layer utilities {
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: theme("colors.slate.300") transparent;
+  }
+}
+
+@media print {
+  body {
+    @apply bg-white;
+  }
+}
