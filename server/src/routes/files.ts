@@ -29,7 +29,16 @@ const BLOB_ACCESS: "public" | "private" = process.env.BLOB_ACCESS === "public" ?
 const isBlob = (storedName: string) => storedName.startsWith("https://");
 
 export const UPLOAD_DIR = path.resolve(process.env.UPLOAD_DIR || "uploads");
-if (!BLOB) mkdirSync(UPLOAD_DIR, { recursive: true });
+let diskReady = false;
+if (!BLOB) {
+  try {
+    mkdirSync(UPLOAD_DIR, { recursive: true });
+    diskReady = true;
+  } catch {
+    // e.g. a read-only disk on Vercel before a Blob store is connected. Everything else still works.
+    console.warn(`Lesson file uploads are off: can't use ${UPLOAD_DIR}. Connect a Vercel Blob store (BLOB_READ_WRITE_TOKEN).`);
+  }
+}
 
 const MAX_MB = Number(process.env.UPLOAD_MAX_MB || 25);
 const MAX_FILES = 10;
@@ -209,6 +218,7 @@ filesRouter.post(
   requireAdmin,
   h(async (req, res) => {
     if (BLOB) throw new HttpError(400, "Upload with /lessons/:id/files/upload-token (direct-to-storage uploads are on).");
+    if (!diskReady) throw new HttpError(503, "File storage isn't set up on this server. Connect a Vercel Blob store to the project, then redeploy.");
     const files = await receive(req, res);
     const cleanup = () => removeStored(files.map((f) => f.filename));
     try {

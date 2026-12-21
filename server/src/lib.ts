@@ -6,9 +6,18 @@ import { z, ZodError, type ZodTypeAny } from "zod";
 export const prisma = new PrismaClient();
 
 const JWT_SECRET = process.env.JWT_SECRET ?? "";
-if (!JWT_SECRET || JWT_SECRET.length < 16) {
-  throw new Error("JWT_SECRET must be set in server/.env (at least 16 characters).");
+
+/**
+ * Settings the API can't run without. Checked per request (see app.ts) rather than at start-up,
+ * so a missing variable gives a clear error message instead of a crashed function.
+ */
+export function configProblems() {
+  const missing: string[] = [];
+  if (!JWT_SECRET || JWT_SECRET.length < 16) missing.push("JWT_SECRET (at least 16 characters)");
+  if (!process.env.DATABASE_URL) missing.push("DATABASE_URL");
+  return missing;
 }
+if (configProblems().length) console.error(`Missing settings: ${configProblems().join(", ")}. Set them in server/.env or the hosting environment.`);
 
 export class HttpError extends Error {
   constructor(public status: number, message: string, public code?: string) {

@@ -2,7 +2,7 @@ import "dotenv/config";
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
-import { authenticate, errorHandler } from "./lib.js";
+import { authenticate, configProblems, errorHandler } from "./lib.js";
 import { authRouter } from "./routes/auth.js";
 import { usersRouter } from "./routes/users.js";
 import { curriculumRouter } from "./routes/curriculum.js";
@@ -28,7 +28,17 @@ app.use(helmet());
 app.use(cors({ origin: origins.length ? origins : true }));
 app.use(express.json({ limit: "1mb" }));
 
-app.get("/api/health", (_req, res) => res.json({ ok: true }));
+app.get("/api/health", (_req, res) => {
+  const missing = configProblems();
+  res.status(missing.length ? 500 : 200).json({ ok: !missing.length, ...(missing.length ? { missing } : {}) });
+});
+
+// Without these, nothing else can work: say so plainly instead of failing later.
+app.use("/api", (_req, res, next) => {
+  const missing = configProblems();
+  if (!missing.length) return next();
+  res.status(500).json({ error: `The server isn't set up yet. Missing environment variables: ${missing.join(", ")}.` });
+});
 
 /**
  * Runs one pass of the automatic email reminders. On Vercel there is no long-running process,

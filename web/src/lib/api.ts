@@ -29,7 +29,13 @@ export async function api<T = unknown>(path: string, opts: { method?: string; bo
     window.dispatchEvent(new Event("bestem:logout"));
   }
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
+  let data: any = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    // Not JSON: usually the hosting platform's own error page (e.g. the API crashed or is unreachable).
+    throw new ApiError(res.status, res.ok ? "The server sent an unexpected response." : `The server had a problem (${res.status}). Please try again, or tell an administrator.`);
+  }
   if (!res.ok) throw new ApiError(res.status, data?.error ?? `Request failed (${res.status})`, data?.code, data);
   return data as T;
 }
