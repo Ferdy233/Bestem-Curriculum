@@ -66,8 +66,10 @@ async function resolveSlotDates(classId: string, startDate?: Date, endDate?: Dat
 
 // ---------- Weekly slots ----------
 
-/** Slots someone teaches: assigned to them, or inheriting their class's instructor. */
-const teaches = (userId: string) => ({ OR: [{ instructorId: userId }, { instructorId: null, class: { instructorId: userId } }] });
+/** Slots someone teaches: assigned to them, inheriting their class's lead, or on a class they assist. */
+const teaches = (userId: string) => ({
+  OR: [{ instructorId: userId }, { instructorId: null, class: { instructorId: userId } }, { class: { assistants: { some: { id: userId } } } }],
+});
 
 timetableRouter.get(
   "/timetable/slots",
@@ -146,7 +148,9 @@ timetableRouter.delete(
 
 // ---------- Dated sessions (the calendar) ----------
 
-const mineWhere = (req: Request) => (isAdmin(req) ? {} : { instructorId: req.user!.id });
+/** An instructor's calendar: sessions assigned to them, plus every session of a class they assist. */
+const mineWhere = (req: Request) =>
+  isAdmin(req) ? {} : { AND: [{ OR: [{ instructorId: req.user!.id }, { class: { assistants: { some: { id: req.user!.id } } } }] }] };
 
 timetableRouter.get(
   "/timetable/sessions",

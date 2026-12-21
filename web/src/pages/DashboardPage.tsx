@@ -1,7 +1,7 @@
 import { AlertTriangle, ArrowRight, BookOpen, CalendarClock, ClipboardCheck, FileText, GraduationCap, History, ListChecks, School } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { fmtDate, fmtDay, reportStatusLabel, reportStatusTone, resultsStatusLabel, resultsStatusTone, termLabel, timeRange, type ReportStatus, type ResultsStatus, type SessionStatus, type Term } from "../lib/api";
+import { classTypeLabel, classTypeTone, fmtDate, fmtDay, reportStatusLabel, reportStatusTone, resultsStatusLabel, resultsStatusTone, termLabel, timeRange, type ReportStatus, type ClassType, type ResultsStatus, type SessionStatus, type Term } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useApi } from "../lib/hooks";
 import { Badge, Card, Empty, ErrorBox, Loading, PageHeader, Stat } from "../components/ui";
@@ -12,6 +12,7 @@ type Dashboard = {
   termClasses: {
     id: string;
     name: string;
+    type: ClassType;
     schedule: string;
     resultsStatus: ResultsStatus;
     school: { name: string } | null;
@@ -106,7 +107,7 @@ export default function DashboardPage() {
         }
       />
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Stat highlight label={isAdmin ? "Classes this term" : "My classes this term"} value={data.counts.classes} icon={<School />} hint={`${data.todaySessions.length} session${data.todaySessions.length === 1 ? "" : "s"} today`} />
+        <Stat highlight label={isAdmin ? "Current classes" : "My current classes"} value={data.counts.classes} icon={<School />} hint={`${data.todaySessions.length} session${data.todaySessions.length === 1 ? "" : "s"} today`} />
         <Stat label={isAdmin ? "Active students" : "My students"} value={data.counts.students} icon={<GraduationCap />} />
         <Stat label="Programs" value={data.counts.programs} icon={<BookOpen />} />
         <Stat label="Lessons" value={data.counts.lessons} icon={<ListChecks />} />
@@ -193,7 +194,7 @@ export default function DashboardPage() {
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Panel
           icon={<School />}
-          title={isAdmin ? "Classes this term" : "My classes this term"}
+          title={isAdmin ? "Current classes" : "My current classes"}
           action={
             <Link to="/classes" className="text-sm font-medium text-brand-700 hover:underline">
               View all
@@ -202,7 +203,7 @@ export default function DashboardPage() {
         >
           {data.termClasses.length === 0 ? (
             <div className="p-5">
-              <Empty title="No classes this term">
+              <Empty title="No current classes">
                 <Link className="font-medium text-brand-700 hover:underline" to="/classes">
                   {isAdmin ? "Create a class" : "Add the classes you teach"}
                 </Link>
@@ -214,7 +215,10 @@ export default function DashboardPage() {
                 <Link key={c.id} to={`/classes/${c.id}`} className="block px-5 py-3.5 transition hover:bg-slate-50">
                   <div className="flex items-start justify-between gap-2">
                     <span className="font-medium text-slate-900">{c.name}</span>
-                    <Badge tone={resultsStatusTone[c.resultsStatus]}>{resultsStatusLabel[c.resultsStatus]}</Badge>
+                    <span className="flex shrink-0 flex-wrap justify-end gap-1">
+                      {c.type !== "REGULAR" && <Badge tone={classTypeTone[c.type]}>{classTypeLabel[c.type]}</Badge>}
+                      <Badge tone={resultsStatusTone[c.resultsStatus]}>{resultsStatusLabel[c.resultsStatus]}</Badge>
+                    </span>
                   </div>
                   <div className="mt-0.5 text-sm text-slate-500">
                     {[c.school?.name, c.level.name, isAdmin && c.instructor?.name].filter(Boolean).join(" · ")}

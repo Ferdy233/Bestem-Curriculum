@@ -68,6 +68,7 @@ resultsRouter.post(
   "/classes/:id/results/submit",
   h(async (req, res) => {
     const cls = await assertClassEditable(req, req.params.id);
+    if (cls.role === "assistant") throw new HttpError(403, "Only the lead instructor or an admin can submit this class's results");
     if (cls.resultsStatus !== "DRAFT") throw new HttpError(409, "Results have already been submitted");
     const r = await computeClassResults(req.params.id);
     if (r.assessmentCount === 0) throw new HttpError(400, "Add at least one assessment with grades before submitting results");
@@ -109,7 +110,7 @@ resultsRouter.post(
           position: null,
           classSize: null,
           attendanceRate: null,
-          breakdown: Prisma.DbNull,
+          breakdown: null,
           publishedAt: null,
         },
       }),

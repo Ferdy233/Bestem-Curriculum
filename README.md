@@ -67,19 +67,19 @@ Grading (Admin → Grading & settings):
 ## Structure
 
 ```
-server/   Express + TypeScript API, Prisma ORM, PostgreSQL
+server/   Express + TypeScript API, Prisma ORM, MongoDB (Atlas)
 web/      React + Vite + Tailwind admin app
-docker-compose.yml   local PostgreSQL on port 5433
+docker-compose.yml   the old local PostgreSQL (no longer used; kept for reference)
 ```
 
 ## Getting started
 
-Requirements: Node 20+, Docker.
+Requirements: Node 20+ and a MongoDB database (e.g. a MongoDB Atlas cluster). Atlas must allow your IP address under **Network Access**.
 
 ```sh
 npm install
-cp server/.env.example server/.env      # then set JWT_SECRET to a long random string
-npm run setup                           # starts Postgres, runs migrations, seeds the curriculum + first admin
+cp server/.env.example server/.env      # then set DATABASE_URL and JWT_SECRET (a long random string)
+npm run setup                           # creates the collections and indexes, seeds the curriculum + first admin
 npm run dev                             # API on :4000, app on http://localhost:5174
 ```
 
@@ -97,7 +97,7 @@ Other useful commands:
 
 ```sh
 npm run -w server db:studio     # browse the database in Prisma Studio
-npm run -w server db:migrate    # after editing server/prisma/schema.prisma
+npm run -w server db:push       # after editing server/prisma/schema.prisma (MongoDB has no SQL migrations)
 npm run build                   # production build of both packages
 ```
 
@@ -113,8 +113,37 @@ VITE_CURRICULUM_API_URL=http://localhost:4000
 
 Then add the website's origin to `CORS_ORIGINS` in `server/.env`. If the API is unreachable or nothing is published, the website falls back to its built-in curriculum content.
 
-## Deploying
+## Deploying on Vercel
 
-- Run the API anywhere Node runs (Render, Railway, a VPS…). Set `DATABASE_URL`, `JWT_SECRET`, `CORS_ORIGINS` and `PORT`, then run `npm run -w server db:deploy && npm run -w server build && npm run -w server start`.
+The repo deploys as one Vercel project: the web app is served as static files from `web/dist`, and the API runs as a Vercel Function (`api/index.js` → `server/src/app.ts`). `vercel.json` sets the build, the rewrites and a daily cron job.
+
+1. **Import the repo** in Vercel (New Project). Leave the root directory as the repo root and the framework preset as "Other". `vercel.json` supplies the build and output settings.
+2. **Create a Blob store** (Storage → Blob, choose **Private** access) and connect it to the project. This adds `BLOB_READ_WRITE_TOKEN`, which switches lesson files to Vercel Blob. Browsers upload straight to Blob, so files up to `UPLOAD_MAX_MB` work despite the 4.5 MB request limit on Functions. Opening a file gives a signed link that expires after 10 minutes.
+3. **Set environment variables** (Settings → Environment Variables):
+
+   | Variable | Value |
+   |---|---|
+   | `DATABASE_URL` | Atlas connection string, including `/bestem_curriculum`. The `mongodb+srv://` form works on Vercel. |
+   | `JWT_SECRET` | A long random string (at least 16 characters). |
+   | `APP_URL` | The site's address, e.g. `https://bestem.vercel.app`, used for links in emails. |
+   | `CRON_SECRET` | A long random string. Vercel Cron sends it automatically. |
+   | `APP_TIMEZONE` | `Africa/Accra` |
+   | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Outgoing email. Without `SMTP_HOST`, emails are only logged. Use port 587 or 465 (port 25 is blocked). |
+
+   `CORS_ORIGINS` is only needed if another site (e.g. the public website) calls the API.
+4. **Allow Vercel to reach Atlas.** Vercel Functions don't have fixed IP addresses, so in Atlas → Network Access, allow `0.0.0.0/0` and rely on a strong database password.
+5. **Deploy.** The first build runs `prisma generate`, compiles the API and builds the web app. The database already has its collections; after a schema change, run `npm run -w server db:push` once from your machine.
+
+**Reminder emails on Vercel.** There is no always-running process, so `/api/cron/reminders` replaces the 5-minute timer.
+- `vercel.json` calls it once a day in the 07:00 UTC hour, which is after the default 06:30 digest time. That sends the morning digest. On the Hobby plan, a daily cron fires at some point within its hour. If you set the digest later than 07:00, move the cron too.
+- The "session starting soon" reminders need the endpoint called every few minutes. Either change the schedule to `*/5 * * * *` (Vercel Pro), or use a free external cron such as cron-job.org to call `GET https://<your-site>/api/cron/reminders` every 5 minutes with the header `Authorization: Bearer <CRON_SECRET>`. Repeat calls are safe, because each email is only sent once.
+
+## Deploying elsewhere (a server with a disk)
+
+- Run the API anywhere Node runs (a VPS, Render, Railway…). Set `DATABASE_URL`, `JWT_SECRET`, `CORS_ORIGINS` and `PORT`, then run `npm run -w server db:deploy && npm run -w server build && npm run -w server start`. `db:deploy` syncs the collections and indexes with the schema. Reminders run on a built-in 5-minute timer, and lesson files are kept in `server/uploads` unless `BLOB_READ_WRITE_TOKEN` is set.
 - `web/dist` is static. Serve it from any static host. Set `VITE_API_URL=https://your-api.example.com/api` at build time if the API is on a different domain.
-- Use a managed PostgreSQL in production and keep regular backups, because the database holds children's records.
+
+## Data safety
+
+- Turn on backups in MongoDB Atlas, because the database holds children's records. Where the server has a fixed IP, restrict Atlas Network Access to it. Back up `server/uploads` too if lesson files are kept on disk.
+- Prisma enforces the relations and cascading deletes between records, not MongoDB, so always change data through the app or Prisma rather than editing collections by hand.

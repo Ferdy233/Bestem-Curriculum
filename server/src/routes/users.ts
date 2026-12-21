@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import { Router } from "express";
 import { z } from "zod";
-import { h, HttpError, parse, prisma, requireAdmin } from "../lib.js";
+import { classesOf, h, HttpError, parse, prisma, requireAdmin } from "../lib.js";
 import { dateOnly, localDate } from "../time.js";
 
 export const usersRouter = Router();
@@ -93,7 +93,7 @@ usersRouter.get(
     const today = dateOnly(localDate());
     const [classes, slots, reportCounts, overdue, upcoming] = await Promise.all([
       prisma.class.findMany({
-        where: { instructorId: user.id },
+        where: classesOf(user.id),
         orderBy: [{ term: { startDate: "desc" } }, { name: "asc" }],
         include: {
           term: { select: { id: true, name: true, academicYear: true, isCurrent: true } },
@@ -103,7 +103,10 @@ usersRouter.get(
         },
       }),
       prisma.timetableSlot.findMany({
-        where: { OR: [{ instructorId: user.id }, { instructorId: null, class: { instructorId: user.id } }], endDate: { gte: today } },
+        where: {
+          OR: [{ instructorId: user.id }, { instructorId: null, class: { instructorId: user.id } }, { class: { assistants: { some: { id: user.id } } } }],
+          endDate: { gte: today },
+        },
         orderBy: [{ dayOfWeek: "asc" }, { startTime: "asc" }],
         include: { class: { select: { id: true, name: true, school: { select: { name: true } } } } },
       }),
@@ -115,7 +118,8 @@ usersRouter.get(
     res.json({
       user,
       schools,
-      classes,
+      // Mark which classes they lead and which they assist on.
+      classes: classes.map((c) => ({ ...c, role: c.instructorId === user.id ? "lead" : "assistant" })),
       slots,
       reports: Object.fromEntries(reportCounts.map((r) => [r.status, r._count])),
       overdueReports: overdue,

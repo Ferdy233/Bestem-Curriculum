@@ -106,7 +106,7 @@ export function ResultsTab({ cls }: { cls: ClassDetail }) {
               <FileText className="h-3.5 w-3.5" /> Report cards
             </Button>
           </a>
-          {status === "DRAFT" && !termClosed && (
+          {status === "DRAFT" && !termClosed && cls.myRole !== "assistant" && (
             <Button size="sm" loading={action.isPending && action.variables?.action === "submit"} onClick={() => run("submit")}>
               <Send className="h-3.5 w-3.5" /> Submit for approval
             </Button>

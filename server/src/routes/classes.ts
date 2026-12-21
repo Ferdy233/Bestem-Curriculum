@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { assertClassAccess, assertClassEditable, h, HttpError, isAdmin, lockReason, parse, prisma, zDate, zId, zOptDate } from "../lib.js";
+import { assertClassAccess, assertClassEditable, assertClassLead, classesOf, h, HttpError, isAdmin, lockReason, parse, prisma, zDate, zId, zOptDate } from "../lib.js";
 
 export const classesRouter = Router();
 
@@ -14,7 +14,16 @@ const classInput = z.object({
   endDate: zOptDate,
   schedule: z.string().default(""),
   location: z.string().default(""),
+  type: z.enum(["REGULAR", "SATURDAY", "SUMMER", "HOLIDAY"]).default("REGULAR"),
+  /** Admins only. */
+  assistantIds: z.array(zId).max(20).optional(),
 });
+
+/** Assistants as a Prisma relation write; the lead instructor is never also an assistant. */
+const assistantsData = (ids: string[] | undefined, leadId: string | null | undefined, mode: "connect" | "set") =>
+  ids === undefined ? {} : { assistants: { [mode]: [...new Set(ids)].filter((id) => id !== leadId).map((id) => ({ id })) } };
+
+const people = { select: { id: true, name: true }, orderBy: { name: "asc" as const } };
 
 classesRouter.get(
   "/classes",
@@ -24,8 +33,11 @@ classesRouter.get(
       where: {
         ...(q.termId ? { termId: q.termId } : {}),
         ...(q.schoolId ? { schoolId: q.schoolId } : {}),
-        ...(q.instructorId ? { instructorId: q.instructorId } : {}),
-        ...(isAdmin(req) ? {} : { instructorId: req.user!.id }), // last, so filters can't widen it
+        ...(q.type ? { type: q.type as "REGULAR" } : {}),
+        AND: [
+          ...(q.instructorId ? [classesOf(q.instructorId)] : []),
+          ...(isAdmin(req) ? [] : [classesOf(req.user!.id)]), // instructors only ever see their own classes
+        ],
       },
       orderBy: [{ term: { startDate: "desc" } }, { name: "asc" }],
       include: {
@@ -33,6 +45,7 @@ classesRouter.get(
         school: { select: { id: true, name: true } },
         level: { select: { id: true, name: true, program: { select: { id: true, name: true } } } },
         instructor: { select: { id: true, name: true } },
+        assistants: people,
         slots: { select: { dayOfWeek: true, startTime: true, endTime: true }, orderBy: [{ dayOfWeek: "asc" }, { startTime: "asc" }] },
         _count: { select: { enrollments: { where: { status: "ACTIVE" } }, sessions: { where: { status: "COMPLETED" } } } },
       },
@@ -44,7 +57,7 @@ classesRouter.get(
 classesRouter.get(
   "/classes/:id",
   h(async (req, res) => {
-    await assertClassAccess(req, req.params.id);
+    const access = await assertClassAccess(req, req.params.id);
     const cls = await prisma.class.findUniqueOrThrow({
       where: { id: req.params.id },
       include: {
@@ -57,13 +70,14 @@ classesRouter.get(
           },
         },
         instructor: { select: { id: true, name: true } },
+        assistants: people,
         enrollments: {
           include: { student: { select: { id: true, firstName: true, lastName: true, guardianName: true, guardianPhone: true } } },
           orderBy: [{ student: { lastName: "asc" } }, { student: { firstName: "asc" } }],
         },
       },
     });
-    res.json({ ...cls, lockReason: lockReason(cls, isAdmin(req)) });
+    res.json({ ...cls, myRole: access.role, lockReason: lockReason(cls, isAdmin(req)) });
   }),
 );
 
@@ -78,10 +92,13 @@ async function assertOpenTerm(termId: string | undefined) {
 classesRouter.post(
   "/classes",
   h(async (req, res) => {
-    const d = parse(classInput, req.body);
+    const { assistantIds, ...d } = parse(classInput, req.body);
     await assertOpenTerm(d.termId);
-    const data = isAdmin(req) ? d : { ...d, instructorId: req.user!.id };
-    res.status(201).json(await prisma.class.create({ data }));
+    if (!isAdmin(req)) {
+      if (assistantIds?.length) throw new HttpError(403, "Only admins can add assistant instructors");
+      d.instructorId = req.user!.id;
+    }
+    res.status(201).json(await prisma.class.create({ data: { ...d, ...assistantsData(assistantIds, d.instructorId, "connect") } }));
   }),
 );
 
@@ -89,22 +106,31 @@ classesRouter.post(
 classesRouter.patch(
   "/classes/:id",
   h(async (req, res) => {
-    await assertClassAccess(req, req.params.id);
-    const d = parse(classInput.partial(), req.body);
+    const cls = await assertClassLead(req, req.params.id);
+    const { assistantIds, ...d } = parse(classInput.partial(), req.body);
     if (!isAdmin(req)) {
       if (d.instructorId !== undefined && d.instructorId !== req.user!.id) throw new HttpError(403, "Only admins can reassign a class");
+      if (assistantIds !== undefined) throw new HttpError(403, "Only admins can change assistant instructors");
       delete d.instructorId;
     }
     if (d.termId) await assertOpenTerm(d.termId);
-    res.json(await prisma.class.update({ where: { id: req.params.id }, data: d }));
+    const lead = d.instructorId !== undefined ? d.instructorId : cls.instructorId;
+    // A new lead who was an assistant stops being one.
+    const assistants =
+      assistantIds !== undefined
+        ? assistantsData(assistantIds, lead, "set")
+        : lead
+          ? { assistants: { disconnect: [{ id: lead }] } }
+          : {};
+    res.json(await prisma.class.update({ where: { id: req.params.id }, data: { ...d, ...assistants } }));
   }),
 );
 
-/** Admins delete any class; instructors only an empty class they created by mistake. */
+/** Admins delete any class; lead instructors only an empty class they created by mistake. */
 classesRouter.delete(
   "/classes/:id",
   h(async (req, res) => {
-    await assertClassAccess(req, req.params.id);
+    await assertClassLead(req, req.params.id);
     if (!isAdmin(req)) {
       const c = await prisma.class.findUniqueOrThrow({
         where: { id: req.params.id },
@@ -114,7 +140,11 @@ classesRouter.delete(
         throw new HttpError(409, "This class already has students or records. Ask an admin to remove it.");
       }
     }
-    await prisma.class.delete({ where: { id: req.params.id } });
+    // MongoDB keeps many-to-many links as id lists on both sides: unlink first so no stale ids are left behind.
+    await prisma.$transaction([
+      prisma.class.update({ where: { id: req.params.id }, data: { assistants: { set: [] } } }),
+      prisma.class.delete({ where: { id: req.params.id } }),
+    ]);
     res.status(204).end();
   }),
 );
@@ -126,10 +156,12 @@ classesRouter.post(
   h(async (req, res) => {
     await assertClassAccess(req, req.params.id);
     const { studentIds } = parse(z.object({ studentIds: z.array(zId).min(1) }), req.body);
-    await prisma.enrollment.createMany({
-      data: studentIds.map((studentId) => ({ classId: req.params.id, studentId })),
-      skipDuplicates: true,
-    });
+    // Only add students who aren't enrolled yet (MongoDB has no "skip duplicates" on insert).
+    const already = new Set(
+      (await prisma.enrollment.findMany({ where: { classId: req.params.id, studentId: { in: studentIds } }, select: { studentId: true } })).map((e) => e.studentId),
+    );
+    const fresh = [...new Set(studentIds)].filter((id) => !already.has(id));
+    if (fresh.length) await prisma.enrollment.createMany({ data: fresh.map((studentId) => ({ classId: req.params.id, studentId })) });
     // Re-activate anyone previously withdrawn.
     await prisma.enrollment.updateMany({
       where: { classId: req.params.id, studentId: { in: studentIds }, status: "WITHDRAWN" },

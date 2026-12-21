@@ -15,6 +15,7 @@ type StaffDetail = {
     school: { id: string; name: string } | null;
     level: { name: string };
     _count: { enrollments: number };
+    role: "lead" | "assistant";
   }[];
   slots: { id: string; dayOfWeek: number; startTime: string; endTime: string; location: string; class: { id: string; name: string; school: { name: string } | null } }[];
   reports: Partial<Record<"SUBMITTED" | "APPROVED" | "CHANGES_REQUESTED", number>>;
@@ -136,7 +137,9 @@ function ClassRows({ classes, empty }: { classes: StaffDetail["classes"]; empty:
     <Card className="divide-y divide-slate-100">
       {classes.map((c) => (
         <Link key={c.id} to={`/classes/${c.id}`} className="block px-4 py-2.5 text-sm hover:bg-slate-50">
-          <div className="font-medium text-slate-900">{c.name}</div>
+          <div className="flex items-center gap-2 font-medium text-slate-900">
+            {c.name} {c.role === "assistant" && <Badge tone="blue">Assistant</Badge>}
+          </div>
           <div className="text-slate-500">
             {c.school?.name ?? "No school"} · {c.level.name} · {termLabel(c.term)} · {c._count.enrollments} students
           </div>

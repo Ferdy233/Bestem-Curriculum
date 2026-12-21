@@ -65,14 +65,31 @@ export const requireAdmin: RequestHandler = (req, _res, next) => {
 
 export const isAdmin = (req: Request) => req.user?.role === "ADMIN";
 
-/** Throws unless the user is an admin or the instructor of the class. */
+/** Classes a user works in: as lead instructor or as an assistant. Use inside a Class `where`. */
+export const classesOf = (userId: string) => ({ OR: [{ instructorId: userId }, { assistants: { some: { id: userId } } }] });
+
+/** Throws unless the user is an admin, the class's lead instructor or one of its assistants. */
 export async function assertClassAccess(req: Request, classId: string) {
   const cls = await prisma.class.findUnique({
     where: { id: classId },
-    select: { id: true, instructorId: true, resultsStatus: true, term: { select: { status: true } } },
+    select: {
+      id: true,
+      instructorId: true,
+      resultsStatus: true,
+      term: { select: { status: true } },
+      assistants: { where: { id: req.user!.id }, select: { id: true } },
+    },
   });
   if (!cls) throw new HttpError(404, "Class not found");
-  if (!isAdmin(req) && cls.instructorId !== req.user!.id) throw new HttpError(403, "Not your class");
+  const role = isAdmin(req) ? "admin" : cls.instructorId === req.user!.id ? "lead" : cls.assistants.length ? "assistant" : null;
+  if (!role) throw new HttpError(403, "Not your class");
+  return { ...cls, role };
+}
+
+/** For changes to the class itself (details, deleting it): admins and the lead instructor only. */
+export async function assertClassLead(req: Request, classId: string) {
+  const cls = await assertClassAccess(req, classId);
+  if (cls.role === "assistant") throw new HttpError(403, "Only the lead instructor or an admin can change this class's details");
   return cls;
 }
 
@@ -107,7 +124,8 @@ export const errorHandler = (err: unknown, _req: Request, res: Response, _next: 
   const code = (err as { code?: string })?.code;
   if (code === "P2002") return res.status(409).json({ error: "That record already exists" });
   if (code === "P2025") return res.status(404).json({ error: "Not found" });
-  if (code === "P2003") return res.status(409).json({ error: "This record is still in use by other records" });
+  // P2003 (SQL foreign key) / P2014 (relation check done by Prisma on MongoDB)
+  if (code === "P2003" || code === "P2014") return res.status(409).json({ error: "This record is still in use by other records" });
   console.error(err);
   res.status(500).json({ error: "Something went wrong" });
 };

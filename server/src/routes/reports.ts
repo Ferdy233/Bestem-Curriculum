@@ -32,14 +32,23 @@ const sessionSelect = {
   },
 } as const;
 
-/** Instructors can report on sessions assigned to them, or on their own class's sessions. */
+/** Instructors can report on sessions assigned to them, or on sessions of a class they lead or assist. */
 async function loadSessionForReport(req: Request, sessionId: string) {
   const s = await prisma.session.findUnique({
     where: { id: sessionId },
-    include: { class: { select: { instructorId: true, resultsStatus: true, term: { select: { status: true } } } } },
+    include: {
+      class: {
+        select: {
+          instructorId: true,
+          resultsStatus: true,
+          term: { select: { status: true } },
+          assistants: { where: { id: req.user!.id }, select: { id: true } },
+        },
+      },
+    },
   });
   if (!s) throw new HttpError(404, "Session not found");
-  if (!isAdmin(req) && s.instructorId !== req.user!.id && s.class.instructorId !== req.user!.id) {
+  if (!isAdmin(req) && s.instructorId !== req.user!.id && s.class.instructorId !== req.user!.id && !s.class.assistants.length) {
     throw new HttpError(403, "This isn't one of your sessions");
   }
   return s;

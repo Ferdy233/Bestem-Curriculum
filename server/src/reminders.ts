@@ -41,7 +41,7 @@ export async function sendDigest(
   const today = dateOnly(localDate(opts.now));
   const [todays, owed, sentBack, toReview] = await Promise.all([
     prisma.session.findMany({
-      where: { instructorId: user.id, date: today, status: { not: "CANCELLED" } },
+      where: { OR: [{ instructorId: user.id }, { class: { assistants: { some: { id: user.id } } } }], date: today, status: { not: "CANCELLED" } },
       orderBy: { startTime: "asc" },
       include: sessionInclude,
     }),

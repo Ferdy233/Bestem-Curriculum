@@ -1,7 +1,7 @@
 import { ArrowLeft, CalendarClock, Lock, Pencil, Plus, UserPlus } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api, DAYS, fmtDate, fmtDay, fullName, resultsStatusLabel, resultsStatusTone, termLabel, type ClassDetail, type EnrollmentStatus, type Slot } from "../lib/api";
+import { api, classTypeLabel, classTypeTone, DAYS, fmtDate, fmtDay, fullName, resultsStatusLabel, resultsStatusTone, termLabel, type ClassDetail, type EnrollmentStatus, type Slot } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useApi, useMut } from "../lib/hooks";
 import { Badge, Button, Card, ConfirmDelete, Empty, ErrorBox, Field, Input, Loading, Modal, PageHeader, Select, Tabs } from "../components/ui";
@@ -16,7 +16,6 @@ type Tab = "roster" | "timetable" | "sessions" | "grades" | "results" | "progres
 export default function ClassDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { isAdmin, user } = useAuth();
   const [params, setParams] = useSearchParams();
   const tab = (params.get("tab") as Tab) || "roster";
   const { data: cls, isLoading, error } = useApi<ClassDetail>(["class", id], `/classes/${id}`);
@@ -25,7 +24,9 @@ export default function ClassDetailPage() {
 
   if (isLoading) return <Loading />;
   if (error || !cls) return <ErrorBox error={error} />;
-  const canEdit = isAdmin || cls.instructorId === user?.id;
+  // Admins and the lead instructor change the class itself; assistants work in it (roster, attendance, grades).
+  const canManage = cls.myRole === "admin" || cls.myRole === "lead";
+  const canWork = canManage || cls.myRole === "assistant";
 
   return (
     <>
@@ -35,7 +36,10 @@ export default function ClassDetailPage() {
       <PageHeader
         title={
           <span className="flex flex-wrap items-center gap-3">
-            {cls.name} <Badge tone={resultsStatusTone[cls.resultsStatus]}>Results: {resultsStatusLabel[cls.resultsStatus]}</Badge>
+            {cls.name}
+            {cls.type !== "REGULAR" && <Badge tone={classTypeTone[cls.type]}>{classTypeLabel[cls.type]}</Badge>}
+            <Badge tone={resultsStatusTone[cls.resultsStatus]}>Results: {resultsStatusLabel[cls.resultsStatus]}</Badge>
+            {cls.myRole === "assistant" && <Badge tone="blue">You're an assistant</Badge>}
           </span>
         }
         subtitle={
@@ -54,13 +58,14 @@ export default function ClassDetailPage() {
               {cls.level.program.name} · {cls.level.name}
             </Link>
             {" · "}
-            {cls.instructor?.name ?? "No instructor"} · {fmtDate(cls.startDate)} – {cls.endDate ? fmtDate(cls.endDate) : "ongoing"}
+            {cls.instructor?.name ?? "No instructor"}
+            {cls.assistants.length > 0 && ` (with ${cls.assistants.map((a) => a.name).join(", ")})`} · {fmtDate(cls.startDate)} – {cls.endDate ? fmtDate(cls.endDate) : "ongoing"}
             {cls.schedule && ` · ${cls.schedule}`}
             {cls.location && ` · ${cls.location}`}
           </>
         }
         actions={
-          canEdit && (
+          canManage && (
             <>
               <Button variant="secondary" onClick={() => setEditing(true)}>
                 <Pencil className="h-4 w-4" /> Edit
@@ -88,7 +93,7 @@ export default function ClassDetailPage() {
           <Lock className="mt-0.5 h-4 w-4 shrink-0" /> {cls.lockReason}
         </div>
       )}
-      {tab === "roster" && <RosterTab cls={cls} canEdit={canEdit} />}
+      {tab === "roster" && <RosterTab cls={cls} canEdit={canWork} />}
       {tab === "timetable" && <TimetableTab cls={cls} />}
       {tab === "sessions" && <SessionsTab cls={cls} />}
       {tab === "grades" && <AssessmentsTab cls={cls} />}

@@ -109,7 +109,11 @@ eventsRouter.delete(
   "/events/:id",
   requireAdmin,
   h(async (req, res) => {
-    await prisma.event.delete({ where: { id: req.params.id } });
+    // MongoDB keeps many-to-many links as id lists on both sides: unlink first so no stale ids are left behind.
+    await prisma.$transaction([
+      prisma.event.update({ where: { id: req.params.id }, data: { schools: { set: [] }, instructors: { set: [] } } }),
+      prisma.event.delete({ where: { id: req.params.id } }),
+    ]);
     res.status(204).end();
   }),
 );

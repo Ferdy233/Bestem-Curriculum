@@ -1,6 +1,6 @@
 import { Download, Eye, File as FileIcon, FileImage, FileSpreadsheet, FileText, FileVideo, Paperclip, Presentation, UploadCloud } from "lucide-react";
 import { useRef, useState, type DragEvent } from "react";
-import { api, apiUpload, canView, fmtSize, openFile, type LessonFile } from "../lib/api";
+import { api, canView, fmtSize, openFile, uploadLessonFiles, type FileStorage, type LessonFile } from "../lib/api";
 import { useApi, useMut } from "../lib/hooks";
 import { ConfirmDelete, ErrorBox, cx } from "./ui";
 
@@ -22,10 +22,10 @@ export function LessonFiles({ lessonId, canEdit }: { lessonId: string; canEdit: 
   const { data, isLoading, error } = useApi<LessonFile[]>(key, `/lessons/${lessonId}/files`);
   // The program outline shows a file count per lesson, so refresh it too.
   const refresh = [key, ["program"]];
-  const upload = useMut((files: File[]) => {
-    const form = new FormData();
-    files.forEach((f) => form.append("files", f));
-    return apiUpload(`/lessons/${lessonId}/files`, form);
+  const storage = useApi<FileStorage>(["file-storage"], "/files/storage");
+  const upload = useMut(async (files: File[]) => {
+    const s = storage.data ?? (await api<FileStorage>("/files/storage"));
+    return uploadLessonFiles(lessonId, files, s);
   }, refresh);
   const remove = useMut((id: string) => api(`/files/${id}`, { method: "DELETE" }), refresh);
   const [openError, setOpenError] = useState<unknown>(null);
@@ -42,7 +42,7 @@ export function LessonFiles({ lessonId, canEdit }: { lessonId: string; canEdit: 
   };
   const open = (f: LessonFile, mode: "view" | "download") => {
     setOpenError(null);
-    openFile(f, mode).catch(setOpenError);
+    openFile(f, mode, storage.data?.mode).catch(setOpenError);
   };
 
   return (
@@ -122,7 +122,7 @@ export function LessonFiles({ lessonId, canEdit }: { lessonId: string; canEdit: 
                 </>
               )}
             </p>
-            <p className="text-xs text-slate-400">Lesson plans, slides, worksheets, images or videos · up to 25 MB each</p>
+            <p className="text-xs text-slate-400">Lesson plans, slides, worksheets, images or videos · up to {storage.data?.maxMb ?? 25} MB each</p>
             <input
               ref={input}
               type="file"

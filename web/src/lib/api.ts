@@ -118,9 +118,24 @@ export const termLabel = (t: { name: string; academicYear: string } | null | und
 
 export type ResultsStatus = "DRAFT" | "SUBMITTED" | "PUBLISHED";
 
+export type ClassType = "REGULAR" | "SATURDAY" | "SUMMER" | "HOLIDAY";
+export const classTypeLabel: Record<ClassType, string> = {
+  REGULAR: "Regular class",
+  SATURDAY: "Saturday class",
+  SUMMER: "Summer program",
+  HOLIDAY: "Holiday camp",
+};
+export const classTypeTone: Record<ClassType, "slate" | "blue" | "green" | "amber" | "red"> = {
+  REGULAR: "slate",
+  SATURDAY: "blue",
+  SUMMER: "amber",
+  HOLIDAY: "green",
+};
+
 export type ClassSummary = {
   id: string;
   name: string;
+  type: ClassType;
   termId: string | null;
   term: Pick<Term, "id" | "name" | "academicYear" | "status"> | null;
   schoolId: string | null;
@@ -135,12 +150,15 @@ export type ClassSummary = {
   instructorId: string | null;
   level: { id: string; name: string; program: { id: string; name: string } };
   instructor: { id: string; name: string } | null;
+  assistants: { id: string; name: string }[];
   _count: { enrollments: number; sessions: number };
 };
 
 export type ClassDetail = Omit<ClassSummary, "_count" | "level" | "term"> & {
   term: Term | null;
   lockReason: string | null;
+  /** What the signed-in user can do here: admins and the lead change the class; assistants work in it. */
+  myRole: "admin" | "lead" | "assistant";
   level: Level & { program: { id: string; name: string } };
   enrollments: {
     id: string;
@@ -391,17 +409,56 @@ export async function apiUpload<T = unknown>(path: string, form: FormData): Prom
   return data as T;
 }
 
+/** Where lesson files are kept: "blob" = Vercel Blob (uploads go straight there), "disk" = on the API server. */
+export type FileStorage = { mode: "blob" | "disk"; access: "public" | "private"; maxMb: number; maxFiles: number };
+
+/** Uploads lesson files the way the server is set up for, and returns the new file records. */
+export async function uploadLessonFiles(lessonId: string, files: File[], storage: FileStorage): Promise<LessonFile[]> {
+  if (files.length > storage.maxFiles) throw new ApiError(400, `Upload at most ${storage.maxFiles} files at a time.`);
+  if (storage.mode === "disk") {
+    const form = new FormData();
+    files.forEach((f) => form.append("files", f));
+    return apiUpload<LessonFile[]>(`/lessons/${lessonId}/files`, form);
+  }
+  // Direct to Vercel Blob: the API only hands out a one-file token, then records the result.
+  // This skips the API's request size limit, so large files work.
+  const { put } = await import("@vercel/blob/client");
+  const created: LessonFile[] = [];
+  for (const f of files) {
+    if (f.size > storage.maxMb * 1024 * 1024) throw new ApiError(400, `“${f.name}” is over ${storage.maxMb} MB.`);
+    const t = await api<{ token: string; pathname: string; contentType: string; access: "public" | "private" }>(`/lessons/${lessonId}/files/upload-token`, {
+      body: { name: f.name, size: f.size },
+    });
+    try {
+      await put(t.pathname, f, { access: t.access, token: t.token, contentType: t.contentType, multipart: f.size > 8 * 1024 * 1024 });
+    } catch (e) {
+      throw new ApiError(400, `Couldn't upload “${f.name}”: ${e instanceof Error ? e.message : "upload failed"}`);
+    }
+    created.push(await api<LessonFile>(`/lessons/${lessonId}/files/register`, { body: { pathname: t.pathname, name: f.name } }));
+  }
+  return created;
+}
+
 const VIEWABLE = /\.(pdf|png|jpe?g|gif|webp|txt|mp3|mp4)$/i;
 export const canView = (name: string) => VIEWABLE.test(name);
 
 /**
- * Files need the sign-in token, so they're fetched here and handed to the browser as a blob.
- * "view" opens PDFs and images in a new tab; "download" saves the file.
+ * Opens a lesson file. "view" opens PDFs and images in a new tab; "download" saves the file.
+ * Blob storage: the API gives a short-lived signed link, opened in a new tab.
+ * Disk storage: files need the sign-in token, so they're fetched here and handed to the browser as a blob.
  */
-export async function openFile(file: { id: string; name: string }, mode: "view" | "download") {
+export async function openFile(file: { id: string; name: string }, mode: "view" | "download", storage: FileStorage["mode"] = "disk") {
   // Open the tab first, while we still have the click: browsers block pop-ups opened after an await.
-  const tab = mode === "view" ? window.open("", "_blank") : null;
+  const tab = mode === "view" || storage === "blob" ? window.open("", "_blank") : null;
   try {
+    if (storage === "blob") {
+      const { url } = await api<{ url: string | null }>(`/files/${file.id}/link`);
+      if (url) {
+        if (tab) tab.location.href = url;
+        else window.location.href = url;
+        return;
+      }
+    }
     const token = tokenStore.get();
     const res = await fetch(`${BASE}/files/${file.id}${mode === "view" ? "?inline=1" : ""}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
     if (!res.ok) {

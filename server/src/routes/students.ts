@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { h, HttpError, isAdmin, parse, prisma, requireAdmin, zOptDate } from "../lib.js";
+import { classesOf, h, HttpError, isAdmin, parse, prisma, requireAdmin, zOptDate } from "../lib.js";
 
 export const studentsRouter = Router();
 
@@ -28,7 +28,7 @@ async function nextAdmissionNos(count: number) {
 
 /** Instructors only see students enrolled in one of their classes. */
 const visibleTo = (req: Parameters<typeof isAdmin>[0]) =>
-  isAdmin(req) ? {} : { enrollments: { some: { class: { instructorId: req.user!.id } } } };
+  isAdmin(req) ? {} : { enrollments: { some: { class: classesOf(req.user!.id) } } };
 
 studentsRouter.get(
   "/students",

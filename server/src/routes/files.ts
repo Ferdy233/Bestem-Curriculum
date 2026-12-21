@@ -5,18 +5,31 @@ import path from "node:path";
 import type { Request, Response } from "express";
 import { Router } from "express";
 import multer from "multer";
+import { del, head, issueSignedToken, presignUrl } from "@vercel/blob";
+import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client";
 import type { Prisma } from "@prisma/client";
+import { z } from "zod";
 import { h, HttpError, prisma, requireAdmin } from "../lib.js";
 
 /**
- * Files attached to lessons (lesson plans, slides, worksheets…).
- * Bytes are kept on disk in UPLOAD_DIR under a random name; the database keeps the original name and type.
- * Downloads go through the API, so only signed-in staff can get them.
+ * Files attached to lessons (lesson plans, slides, worksheets…). The database keeps the original name and type.
+ *
+ * Two storage modes:
+ * - "blob" (when BLOB_READ_WRITE_TOKEN is set, e.g. on Vercel): the browser uploads straight to Vercel Blob
+ *   with a short-lived token from this API, then registers the file. storedName is the blob URL.
+ *   Blobs are private by default; opening one gets a signed link that expires after a few minutes.
+ * - "disk" (local dev / a server with a disk): bytes are kept in UPLOAD_DIR under a random name and
+ *   downloads go through the API.
+ * Either way, only signed-in staff can get the files.
  */
 export const filesRouter = Router();
 
+const BLOB = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+const BLOB_ACCESS: "public" | "private" = process.env.BLOB_ACCESS === "public" ? "public" : "private";
+const isBlob = (storedName: string) => storedName.startsWith("https://");
+
 export const UPLOAD_DIR = path.resolve(process.env.UPLOAD_DIR || "uploads");
-mkdirSync(UPLOAD_DIR, { recursive: true });
+if (!BLOB) mkdirSync(UPLOAD_DIR, { recursive: true });
 
 const MAX_MB = Number(process.env.UPLOAD_MAX_MB || 25);
 const MAX_FILES = 10;
@@ -61,7 +74,8 @@ const fixName = (n: string) => {
 
 const upload = multer({
   storage: multer.diskStorage({
-    destination: UPLOAD_DIR,
+    // A function, not a string: multer creates a string destination at start-up, which fails on a read-only disk.
+    destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
     filename: (_req, file, cb) => cb(null, `${randomUUID()}.${extOf(file.originalname)}`),
   }),
   limits: { fileSize: MAX_MB * 1024 * 1024, files: MAX_FILES },
@@ -91,9 +105,13 @@ function receive(req: Request, res: Response) {
   );
 }
 
-/** Deletes stored files from disk. Missing files are ignored. */
+/** Deletes stored files (blobs or files on disk). Missing files are ignored. */
 export async function removeStored(storedNames: string[]) {
-  await Promise.all(storedNames.map((n) => unlink(path.join(UPLOAD_DIR, path.basename(n))).catch(() => undefined)));
+  const blobs = storedNames.filter(isBlob);
+  if (blobs.length) await del(blobs).catch((e) => console.error("Couldn't delete blobs:", e));
+  await Promise.all(
+    storedNames.filter((n) => !isBlob(n)).map((n) => unlink(path.join(UPLOAD_DIR, path.basename(n))).catch(() => undefined)),
+  );
 }
 
 /** Stored names of every file under the given lessons, for clean-up after a curriculum delete. */
@@ -103,10 +121,94 @@ export async function storedNamesWhere(where: Prisma.LessonFileWhereInput) {
 
 export const fileSelect = { id: true, name: true, mimeType: true, size: true, createdAt: true, uploadedBy: { select: { name: true } } } as const;
 
+/** Tells the web app how to upload: straight to Vercel Blob, or as a form to this API. */
+filesRouter.get("/files/storage", (_req, res) => {
+  res.json({ mode: BLOB ? "blob" : "disk", access: BLOB_ACCESS, maxMb: MAX_MB, maxFiles: MAX_FILES });
+});
+
+/** Keeps a file name readable in the blob path, without anything that could change the path. */
+const safeName = (name: string) =>
+  name
+    .normalize("NFKD")
+    .replace(/[^\w.\-() ]+/g, "_")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(-120) || "file";
+
+async function lessonOr404(id: string) {
+  const lesson = await prisma.lesson.findUnique({ where: { id }, select: { id: true } });
+  if (!lesson) throw new HttpError(404, "Lesson not found");
+  return lesson;
+}
+
+/** Blob mode, step 1: a token that lets the browser upload this one file, to a path we choose. */
+filesRouter.post(
+  "/lessons/:id/files/upload-token",
+  requireAdmin,
+  h(async (req, res) => {
+    if (!BLOB) throw new HttpError(400, "File storage isn't set up for direct uploads.");
+    const body = z.object({ name: z.string().min(1).max(255), size: z.number().int().nonnegative() }).parse(req.body);
+    const name = fixName(body.name);
+    const ext = extOf(name);
+    if (!TYPES[ext]) throw new HttpError(400, `“${name}” can't be uploaded. Allowed: ${Object.keys(TYPES).join(", ")}.`);
+    if (body.size > MAX_MB * 1024 * 1024) throw new HttpError(400, `Each file can be at most ${MAX_MB} MB.`);
+    const lesson = await lessonOr404(req.params.id);
+    const pathname = `lessons/${lesson.id}/${randomUUID()}/${safeName(name)}`;
+    const token = await generateClientTokenFromReadWriteToken({
+      pathname,
+      allowedContentTypes: [TYPES[ext]],
+      maximumSizeInBytes: MAX_MB * 1024 * 1024,
+      validUntil: Date.now() + 15 * 60_000,
+      addRandomSuffix: false,
+    });
+    res.json({ token, pathname, contentType: TYPES[ext], access: BLOB_ACCESS });
+  }),
+);
+
+/** Blob mode, step 2: after the browser has uploaded, record the file against the lesson. */
+filesRouter.post(
+  "/lessons/:id/files/register",
+  requireAdmin,
+  h(async (req, res) => {
+    if (!BLOB) throw new HttpError(400, "File storage isn't set up for direct uploads.");
+    const body = z.object({ pathname: z.string().min(1).max(400), name: z.string().min(1).max(255) }).parse(req.body);
+    const lesson = await lessonOr404(req.params.id);
+    // Only paths we handed out for this lesson (see upload-token) can be registered.
+    if (!body.pathname.startsWith(`lessons/${lesson.id}/`) || body.pathname.includes("..")) throw new HttpError(400, "That upload doesn't belong to this lesson.");
+    const name = fixName(body.name);
+    const ext = extOf(name);
+    if (!TYPES[ext]) throw new HttpError(400, `“${name}” can't be uploaded.`);
+    const blob = await head(body.pathname).catch(() => null);
+    if (!blob) throw new HttpError(400, "The upload didn't finish. Please try again.");
+    const created = await prisma.lessonFile.create({
+      data: { lessonId: lesson.id, name: name.slice(0, 255), storedName: blob.url, mimeType: TYPES[ext], size: blob.size, uploadedById: req.user!.id },
+      select: fileSelect,
+    });
+    res.status(201).json(created);
+  }),
+);
+
+/** Blob mode: a short-lived link to open or download a file. In disk mode, url is null: fetch /files/:id instead. */
+filesRouter.get(
+  "/files/:id/link",
+  h(async (req, res) => {
+    const file = await prisma.lessonFile.findUnique({ where: { id: req.params.id } });
+    if (!file) throw new HttpError(404, "File not found");
+    if (!isBlob(file.storedName)) return res.json({ url: null });
+    if (BLOB_ACCESS === "public") return res.json({ url: file.storedName });
+    const pathname = decodeURIComponent(new URL(file.storedName).pathname.slice(1));
+    const validUntil = Date.now() + 10 * 60_000;
+    const signed = await issueSignedToken({ pathname, operations: ["get"], validUntil });
+    const { presignedUrl } = await presignUrl(signed, { operation: "get", pathname, validUntil, access: "private" });
+    res.json({ url: presignedUrl });
+  }),
+);
+
 filesRouter.post(
   "/lessons/:id/files",
   requireAdmin,
   h(async (req, res) => {
+    if (BLOB) throw new HttpError(400, "Upload with /lessons/:id/files/upload-token (direct-to-storage uploads are on).");
     const files = await receive(req, res);
     const cleanup = () => removeStored(files.map((f) => f.filename));
     try {
@@ -149,6 +251,7 @@ filesRouter.get(
   h(async (req, res) => {
     const file = await prisma.lessonFile.findUnique({ where: { id: req.params.id } });
     if (!file) throw new HttpError(404, "File not found");
+    if (isBlob(file.storedName)) throw new HttpError(400, "Open this file with /files/:id/link");
     const ext = extOf(file.name);
     const inline = req.query.inline === "1" && VIEWABLE.has(ext);
     const ascii = file.name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");

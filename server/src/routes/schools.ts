@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { h, HttpError, isAdmin, parse, prisma, requireAdmin } from "../lib.js";
+import { classesOf, h, HttpError, isAdmin, parse, prisma, requireAdmin } from "../lib.js";
 
 export const schoolsRouter = Router();
 
@@ -22,7 +22,7 @@ schoolsRouter.get(
       orderBy: { name: "asc" },
       include: {
         classes: {
-          where: isAdmin(req) ? {} : { instructorId: req.user!.id },
+          where: isAdmin(req) ? {} : classesOf(req.user!.id),
           select: { id: true, instructorId: true, term: { select: { isCurrent: true } }, _count: { select: { enrollments: { where: { status: "ACTIVE" } } } } },
         },
       },
@@ -49,7 +49,7 @@ schoolsRouter.get(
       where: { id: req.params.id },
       include: {
         classes: {
-          where: isAdmin(req) ? {} : { instructorId: req.user!.id },
+          where: isAdmin(req) ? {} : classesOf(req.user!.id),
           orderBy: [{ term: { startDate: "desc" } }, { name: "asc" }],
           include: {
             term: { select: { id: true, name: true, academicYear: true, isCurrent: true } },
@@ -88,7 +88,11 @@ schoolsRouter.delete(
   h(async (req, res) => {
     const n = await prisma.class.count({ where: { schoolId: req.params.id } });
     if (n) throw new HttpError(409, `This school has ${n} class(es). Mark it inactive instead of deleting it.`);
-    await prisma.school.delete({ where: { id: req.params.id } });
+    // MongoDB keeps many-to-many links as id lists on both sides: unlink first so no stale ids are left behind.
+    await prisma.$transaction([
+      prisma.school.update({ where: { id: req.params.id }, data: { events: { set: [] } } }),
+      prisma.school.delete({ where: { id: req.params.id } }),
+    ]);
     res.status(204).end();
   }),
 );

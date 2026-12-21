@@ -1,9 +1,13 @@
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
+  // "native" for this machine; rhel-openssl-3.0.x for Vercel Functions (Node 20+ on Amazon Linux 2023).
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
 }
 
+// MongoDB (Atlas). There are no SQL migrations: run `npm run -w server db:push` to create collections and indexes.
+// Relations and cascading deletes are enforced by Prisma, not by the database.
 datasource db {
-  provider = "postgresql"
+  provider = "mongodb"
   url      = env("DATABASE_URL")
 }
 
@@ -56,6 +60,14 @@ enum EmailStatus {
   SKIPPED
 }
 
+/// What kind of class this is. Summer programs and holiday camps can run outside the regular term calendar.
+enum ClassType {
+  REGULAR
+  SATURDAY
+  SUMMER
+  HOLIDAY
+}
+
 enum StudentStatus {
   ACTIVE
   INACTIVE
@@ -71,7 +83,7 @@ enum Gender {
 // ---------- Academic calendar & grading setup ----------
 
 model Term {
-  id           String     @id @default(cuid())
+  id           String     @id @default(cuid()) @map("_id")
   name         String
   academicYear String
   startDate    DateTime
@@ -84,7 +96,7 @@ model Term {
 
 /// e.g. Classwork 30%, Projects 30%, End-of-term exam 40%.
 model AssessmentCategory {
-  id          String       @id @default(cuid())
+  id          String       @id @default(cuid()) @map("_id")
   name        String
   weight      Float
   position    Int          @default(0)
@@ -93,7 +105,7 @@ model AssessmentCategory {
 
 /// Grading scale: a score >= minScore (percent) earns this grade.
 model GradeBand {
-  id       String @id @default(cuid())
+  id       String @id @default(cuid()) @map("_id")
   grade    String
   minScore Float
   remark   String @default("")
@@ -101,7 +113,7 @@ model GradeBand {
 
 /// Single-row table of organisation-wide settings.
 model Setting {
-  id             Int     @id @default(1)
+  id             Int     @id @default(1) @map("_id")
   schoolName     String  @default("BeSTEM Innovation Hub")
   schoolAddress  String  @default("43 Bathur Street, East Legon, Accra")
   showPositions  Boolean @default(true)
@@ -115,7 +127,7 @@ model Setting {
 }
 
 model User {
-  id             String          @id @default(cuid())
+  id             String          @id @default(cuid()) @map("_id")
   name           String
   email          String          @unique
   passwordHash   String
@@ -129,15 +141,18 @@ model User {
   slots          TimetableSlot[] @relation("SlotInstructor")
   reports        SessionReport[] @relation("ReportAuthor")
   reviews        SessionReport[] @relation("ReportReviewer")
-  events         Event[]         @relation("EventInstructors")
+  eventIds       String[]
+  events         Event[]         @relation("EventInstructors", fields: [eventIds], references: [id])
   eventsCreated  Event[]         @relation("EventCreator")
   filesUploaded  LessonFile[]    @relation("FileUploader")
+  assistingIds   String[]
+  assisting      Class[]         @relation("ClassAssistants", fields: [assistingIds], references: [id])
 }
 
 // ---------- Curriculum ----------
 
 model Program {
-  id          String   @id @default(cuid())
+  id          String   @id @default(cuid()) @map("_id")
   name        String
   description String   @default("")
   published   Boolean  @default(false)
@@ -148,7 +163,7 @@ model Program {
 }
 
 model Level {
-  id            String   @id @default(cuid())
+  id            String   @id @default(cuid()) @map("_id")
   programId     String
   program       Program  @relation(fields: [programId], references: [id], onDelete: Cascade)
   name          String
@@ -161,7 +176,7 @@ model Level {
 }
 
 model Module {
-  id          String       @id @default(cuid())
+  id          String       @id @default(cuid()) @map("_id")
   levelId     String
   level       Level        @relation(fields: [levelId], references: [id], onDelete: Cascade)
   name        String
@@ -174,7 +189,7 @@ model Module {
 }
 
 model Lesson {
-  id              String       @id @default(cuid())
+  id              String       @id @default(cuid()) @map("_id")
   moduleId        String
   module          Module       @relation(fields: [moduleId], references: [id], onDelete: Cascade)
   title           String
@@ -189,7 +204,7 @@ model Lesson {
 
 /// A file attached to a lesson (lesson plan, slides, worksheet…). The bytes live in UPLOAD_DIR under storedName.
 model LessonFile {
-  id           String   @id @default(cuid())
+  id           String   @id @default(cuid()) @map("_id")
   lessonId     String
   lesson       Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
   name         String
@@ -206,7 +221,7 @@ model LessonFile {
 // ---------- People & classes ----------
 
 model Student {
-  id            String        @id @default(cuid())
+  id            String        @id @default(cuid()) @map("_id")
   admissionNo   String?       @unique
   firstName     String
   lastName      String
@@ -226,7 +241,7 @@ model Student {
 }
 
 model Class {
-  id            String          @id @default(cuid())
+  id            String          @id @default(cuid()) @map("_id")
   name          String
   termId        String?
   term          Term?           @relation(fields: [termId], references: [id], onDelete: Restrict)
@@ -237,8 +252,13 @@ model Class {
   school        School?         @relation(fields: [schoolId], references: [id], onDelete: Restrict)
   levelId       String
   level         Level           @relation(fields: [levelId], references: [id], onDelete: Restrict)
+  type          ClassType       @default(REGULAR)
+  /// Lead instructor: can change the class details
   instructorId  String?
   instructor    User?           @relation(fields: [instructorId], references: [id], onDelete: SetNull)
+  /// Assistant instructors: can see and work in the class (attendance, grades, reports)
+  assistantIds  String[]
+  assistants    User[]          @relation("ClassAssistants", fields: [assistantIds], references: [id])
   startDate     DateTime
   endDate       DateTime?
   schedule      String          @default("")
@@ -252,7 +272,7 @@ model Class {
 }
 
 model Enrollment {
-  id         String           @id @default(cuid())
+  id         String           @id @default(cuid()) @map("_id")
   classId    String
   class      Class            @relation(fields: [classId], references: [id], onDelete: Cascade)
   studentId  String
@@ -268,7 +288,7 @@ model Enrollment {
 /// A dated class meeting. Generated from a timetable slot or added one-off.
 /// date is the local calendar date stored as UTC midnight; times are local "HH:MM".
 model Session {
-  id           String         @id @default(cuid())
+  id           String         @id @default(cuid()) @map("_id")
   classId      String
   class        Class          @relation(fields: [classId], references: [id], onDelete: Cascade)
   date         DateTime
@@ -293,7 +313,7 @@ model Session {
 }
 
 model Attendance {
-  id        String           @id @default(cuid())
+  id        String           @id @default(cuid()) @map("_id")
   sessionId String
   session   Session          @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   studentId String
@@ -304,7 +324,7 @@ model Attendance {
 }
 
 model Assessment {
-  id         String              @id @default(cuid())
+  id         String              @id @default(cuid()) @map("_id")
   classId    String
   class      Class               @relation(fields: [classId], references: [id], onDelete: Cascade)
   moduleId   String?
@@ -318,7 +338,7 @@ model Assessment {
 }
 
 model Grade {
-  id           String     @id @default(cuid())
+  id           String     @id @default(cuid()) @map("_id")
   assessmentId String
   assessment   Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
   studentId    String
@@ -332,7 +352,7 @@ model Grade {
 /// One student's result for one class (term). Remarks are editable while results are in draft;
 /// the score fields are a frozen snapshot written when an admin publishes the class's results.
 model TermResult {
-  id               String    @id @default(cuid())
+  id               String    @id @default(cuid()) @map("_id")
   classId          String
   class            Class     @relation(fields: [classId], references: [id], onDelete: Cascade)
   studentId        String
@@ -355,7 +375,7 @@ model TermResult {
 
 /// A partner school (or BeSTEM's own centre) where classes are held.
 model School {
-  id           String   @id @default(cuid())
+  id           String   @id @default(cuid()) @map("_id")
   name         String   @unique
   area         String   @default("")
   address      String   @default("")
@@ -366,12 +386,13 @@ model School {
   active       Boolean  @default(true)
   createdAt    DateTime @default(now())
   classes      Class[]
-  events       Event[]  @relation("EventSchools")
+  eventIds     String[]
+  events       Event[]  @relation("EventSchools", fields: [eventIds], references: [id])
 }
 
 /// A weekly recurring session, e.g. Mondays 10:00–11:30. Generates dated Sessions between startDate and endDate.
 model TimetableSlot {
-  id           String    @id @default(cuid())
+  id           String    @id @default(cuid()) @map("_id")
   classId      String
   class        Class     @relation(fields: [classId], references: [id], onDelete: Cascade)
   instructorId String?
@@ -388,7 +409,7 @@ model TimetableSlot {
 
 /// What an instructor taught in a session, reviewed by an admin.
 model SessionReport {
-  id            String       @id @default(cuid())
+  id            String       @id @default(cuid()) @map("_id")
   sessionId     String       @unique
   session       Session      @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   authorId      String?
@@ -409,13 +430,15 @@ model SessionReport {
 
 /// Every email the system sends (or would send). dedupeKey stops automatic reminders going out twice.
 model EmailLog {
-  id        String      @id @default(cuid())
+  id        String      @id @default(cuid()) @map("_id")
   to        String
   subject   String
   kind      String
   status    EmailStatus
   error     String      @default("")
-  dedupeKey String?     @unique
+  /// Automatic emails set a key like "digest:<user>:<date>" so they're never sent twice; others get a random one.
+  /// (Always set: MongoDB unique indexes treat every empty value as a duplicate.)
+  dedupeKey String      @unique @default(cuid())
   createdAt DateTime    @default(now())
 
   @@index([createdAt])
@@ -424,7 +447,7 @@ model EmailLog {
 /// A one-off event (competition, exhibition, workshop, visit…) that schools and instructors are invited to.
 /// Admins send reminder emails by hand from the Events page.
 model Event {
-  id             String    @id @default(cuid())
+  id             String    @id @default(cuid()) @map("_id")
   title          String
   description    String    @default("")
   /// Local calendar date stored as UTC midnight, like Session.date
@@ -432,8 +455,10 @@ model Event {
   startTime      String?
   endTime        String?
   location       String    @default("")
-  schools        School[]  @relation("EventSchools")
-  instructors    User[]    @relation("EventInstructors")
+  schoolIds      String[]
+  schools        School[]  @relation("EventSchools", fields: [schoolIds], references: [id])
+  instructorIds  String[]
+  instructors    User[]    @relation("EventInstructors", fields: [instructorIds], references: [id])
   createdById    String?
   createdBy      User?     @relation("EventCreator", fields: [createdById], references: [id], onDelete: SetNull)
   lastReminderAt DateTime?
