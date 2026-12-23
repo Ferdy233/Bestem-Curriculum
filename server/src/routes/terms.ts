@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { h, HttpError, parse, prisma, requireAdmin, zDate, zName } from "../lib.js";
+import { startNextTerm } from "../nextTerm.js";
 
 export const termsRouter = Router();
 
@@ -70,6 +71,15 @@ termsRouter.post(
   }),
 );
 
+/** Moves on from the term that just ended: First, Second, Third, then First of the next school year. */
+termsRouter.post(
+  "/terms/start-next",
+  requireAdmin,
+  h(async (_req, res) => {
+    res.json(await startNextTerm());
+  }),
+);
+
 /** Closing a term locks every class in it. All classes must have published results first. */
 termsRouter.post(
   "/terms/:id/close",
@@ -82,7 +92,7 @@ termsRouter.post(
     if (unpublished.length) {
       throw new HttpError(
         409,
-        `Publish results for every class before closing the term. Still to publish: ${unpublished.map((c) => c.name).join(", ")}`,
+        `Publish results for every class before ending the term. Still to publish: ${unpublished.map((c) => c.name).join(", ")}`,
       );
     }
     res.json(await prisma.term.update({ where: { id: req.params.id }, data: { status: "CLOSED" } }));

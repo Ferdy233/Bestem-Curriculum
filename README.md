@@ -59,7 +59,8 @@ Pictures are shrunk in the browser and stored like lesson files, so production n
 1. **Draft:** the instructor records attendance, enters grades and writes remarks.
 2. **Submitted:** the instructor clicks *Submit for approval*. The class is then read-only for the instructor, but admins can still edit it.
 3. **Published:** an admin clicks *Approve & publish*. Scores, grades, positions and attendance are frozen as they stand, so later changes to grades or weights don't alter them. Nobody can edit the class until an admin clicks *Return to draft*.
-4. **Term closed:** when every class in a term is published, an admin can close the term, which locks all of it. Reopening is possible.
+4. **Term ended:** when every class in a term is published, an admin ends the term under Terms, which locks all of it. Reopening is possible.
+5. **Next term started:** the same button then starts the next term (First, Second, Third, then First again) and copies the classes and their students across. When First Term starts again, numbered classes move up one (Class 1 to Class 2). Timetable slots are not copied.
 
 Submitting or publishing with ungraded assessments asks for confirmation first, because those students' results are worked out without the missing assessments. A student with nothing recorded in a whole category (e.g. a missed exam) is shown as **Incomplete**, with no final score, grade or position. Enter 0 if it should count as zero.
 

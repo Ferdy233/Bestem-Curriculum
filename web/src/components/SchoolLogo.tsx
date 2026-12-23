@@ -34,7 +34,20 @@ async function toLogo(file: File) {
   return canvas.toDataURL("image/webp", 0.9); // Safari gives a PNG here, which is fine too
 }
 
-export function LogoPicker({ value, onChange }: { value: string | null; onChange: (logo: string | null) => void }) {
+/** Logos that ship with the app, so an admin can add them without having the file. */
+const READY: Record<string, string> = {
+  "Apostolic Faith School": "/school-logos/apostolic-faith.webp",
+  "Early Bloomers Montessori School": "/school-logos/early-bloomers.webp",
+  "Hall of Fame Montessori School": "/school-logos/hall-of-fame.webp",
+  "Perfect End International School": "/school-logos/perfect-end.webp",
+};
+const fetchReady = async (path: string) => {
+  const r = await fetch(path);
+  if (!r.ok) throw new ApiError(r.status, "Couldn't load that logo. Please try again.");
+  return toLogo(new File([await r.blob()], "logo.webp"));
+};
+
+export function LogoPicker({ school, value, onChange }: { school: string; value: string | null; onChange: (logo: string | null) => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<unknown>(null);
   return (
@@ -44,6 +57,11 @@ export function LogoPicker({ value, onChange }: { value: string | null; onChange
         <Button type="button" size="sm" variant="secondary" onClick={() => input.current?.click()}>
           {value ? "Change logo" : "Add logo"}
         </Button>
+        {!value && READY[school] && (
+          <Button type="button" size="sm" onClick={() => fetchReady(READY[school]).then(onChange, setError)}>
+            Use the school's logo
+          </Button>
+        )}
         {value && (
           <Button type="button" size="sm" variant="secondary" onClick={() => onChange(null)}>
             Remove logo

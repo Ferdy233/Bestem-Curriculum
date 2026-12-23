@@ -11,7 +11,7 @@ export default function SettingsPage() {
   return (
     <>
       <PageHeader title="Grading & settings" subtitle="How results are calculated, what report cards show, and when instructors get reminders." />
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <CategoriesCard data={data} />
         <BandsCard data={data} />
         <ReportCard data={data} />

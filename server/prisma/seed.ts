@@ -87,7 +87,7 @@ async function main() {
   if (!term && (await prisma.term.count()) === 0) {
     const y = new Date().getFullYear();
     term = await prisma.term.create({
-      data: { name: "Term 1", academicYear: `${y}/${y + 1}`, startDate: new Date(), endDate: new Date(Date.now() + 91 * 86400000), isCurrent: true },
+      data: { name: "First Term", academicYear: `${y}/${y + 1}`, startDate: new Date(), endDate: new Date(Date.now() + 91 * 86400000), isCurrent: true },
     });
     console.log(`Created current term "${term.name} ${term.academicYear}" — adjust its dates under Terms.`);
   }
