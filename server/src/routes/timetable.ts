@@ -1,7 +1,7 @@
 import type { Request } from "express";
 import { Router } from "express";
 import { z } from "zod";
-import { h, HttpError, isAdmin, parse, prisma, requireAdmin, zDate, zId } from "../lib.js";
+import { h, HttpError, isAdmin, parse, prisma, requireAdmin, zDate, zId, zShort } from "../lib.js";
 import { sendSessionReminder } from "../reminders.js";
 import { clearFutureSlotSessions, findClashes, futureSlotDates, regenerateSlot } from "../schedule.js";
 import { addDays, dateOnly, localDate, toMinutes, ymd } from "../time.js";
@@ -22,7 +22,7 @@ const slotInput = z
     endTime: zTime,
     startDate: zDate.optional(),
     endDate: zDate.optional(),
-    location: z.string().default(""),
+    location: zShort.default(""),
     force: z.boolean().optional(),
   })
   .refine(timesOk, { message: "End time must be after start time", path: ["endTime"] });

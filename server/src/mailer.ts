@@ -36,10 +36,10 @@ function toHtml(text: string, link?: { url: string; label: string }, external = 
     return `<p style="margin:0 0 14px">${lines.map(escapeHtml).join("<br>")}</p>`;
   });
   const button = link
-    ? `<p style="margin:20px 0"><a href="${escapeHtml(link.url)}" style="background:#1e90ff;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600">${escapeHtml(link.label)}</a></p>`
+    ? `<p style="margin:20px 0"><a href="${escapeHtml(link.url)}" style="background:#0074dc;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600">${escapeHtml(link.label)}</a></p>`
     : "";
   return `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:15px;color:#0f172a;max-width:560px;margin:auto">
-<div style="border-bottom:3px solid #1e90ff;padding:12px 0;margin-bottom:18px;font-weight:700;font-size:17px">BeSTEM Curriculum Manager</div>
+<div style="border-bottom:3px solid #0074dc;padding:12px 0;margin-bottom:18px;font-weight:700;font-size:17px">BeSTEM Curriculum Manager</div>
 ${blocks.join("\n")}${button}
 <p style="color:#64748b;font-size:12px;margin-top:24px">${
     external

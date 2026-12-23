@@ -1,14 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { unlink } from "node:fs/promises";
+import { unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Request, Response } from "express";
 import { Router } from "express";
 import multer from "multer";
-import { del, head, issueSignedToken, presignUrl } from "@vercel/blob";
+import { del, get, head, issueSignedToken, presignUrl, put } from "@vercel/blob";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { h, HttpError, prisma, requireAdmin } from "../lib.js";
+import { h, HttpError, parse, prisma, requireAdmin } from "../lib.js";
 
 /**
  * Files attached to lessons (lesson plans, slides, worksheets…). The database keeps the original name and type.
@@ -121,6 +121,24 @@ export async function removeStored(storedNames: string[]) {
   await Promise.all(
     storedNames.filter((n) => !isBlob(n)).map((n) => unlink(path.join(UPLOAD_DIR, path.basename(n))).catch(() => undefined)),
   );
+}
+
+/** Stores a small file that came through this API. Returns its storedName. */
+export async function storeBytes(folder: string, ext: string, mimeType: string, bytes: Buffer) {
+  const name = `${randomUUID()}.${ext}`;
+  if (BLOB) return (await put(`${folder}/${name}`, bytes, { access: BLOB_ACCESS, contentType: mimeType })).url;
+  if (!diskReady) throw new HttpError(503, "File storage isn't set up on this server. Connect a Vercel Blob store to the project, then redeploy.");
+  await writeFile(path.join(UPLOAD_DIR, name), bytes);
+  return name;
+}
+
+/** Sends a stored file through this API, whichever way it is stored. */
+export async function sendStored(res: Response, storedName: string) {
+  const missing = () => !res.headersSent && res.status(404).json({ error: "The file is missing on the server" });
+  if (!isBlob(storedName)) return res.sendFile(path.join(UPLOAD_DIR, path.basename(storedName)), (err) => void (err && missing()));
+  const blob = await get(storedName, { access: BLOB_ACCESS });
+  if (!blob?.stream) return missing();
+  res.end(Buffer.from(await new globalThis.Response(blob.stream).arrayBuffer()));
 }
 
 /** Stored names of every file under the given lessons, for clean-up after a curriculum delete. */
@@ -296,6 +314,20 @@ filesRouter.get(
     res.sendFile(path.join(UPLOAD_DIR, path.basename(file.storedName)), (err) => {
       if (err && !res.headersSent) res.status(404).json({ error: "The file is missing on the server" });
     });
+  }),
+);
+
+filesRouter.patch(
+  "/files/:id",
+  requireAdmin,
+  h(async (req, res) => {
+    const { name } = parse(z.object({ name: z.string().trim().min(1, "required").max(200) }), req.body);
+    const file = await prisma.lessonFile.findUnique({ where: { id: req.params.id } });
+    if (!file) throw new HttpError(404, "File not found");
+    // The ending decides how the file opens, so it always stays.
+    const ending = path.extname(file.name);
+    await prisma.lessonFile.update({ where: { id: file.id }, data: { name: name.toLowerCase().endsWith(ending.toLowerCase()) ? name : name + ending } });
+    res.status(204).end();
   }),
 );
 

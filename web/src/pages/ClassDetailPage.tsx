@@ -1,4 +1,4 @@
-import { ArrowLeft, CalendarClock, Lock, Pencil, Plus, UserPlus } from "lucide-react";
+import { ArrowLeft, CalendarClock, Pencil, Plus, UserPlus } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, classTypeLabel, classTypeTone, DAYS, fmtDate, fmtDay, fullName, resultsStatusLabel, resultsStatusTone, termLabel, type ClassDetail, type EnrollmentStatus, type Slot } from "../lib/api";
@@ -6,7 +6,9 @@ import { useAuth } from "../lib/auth";
 import { useApi, useMut } from "../lib/hooks";
 import { Badge, Button, Card, ConfirmDelete, Empty, ErrorBox, Field, Input, Loading, Modal, PageHeader, Select, Tabs } from "../components/ui";
 import { AssessmentsTab, ProgressTab, SessionsTab } from "../components/ClassTabs";
+import { LockNote } from "../components/LockNote";
 import { ResultsTab } from "../components/ResultsTab";
+import { SchoolLogo } from "../components/SchoolLogo";
 import { ClassFormModal } from "./ClassesPage";
 import { statusTone } from "./StudentDetailPage";
 import { SlotFormModal } from "./TimetablePage";
@@ -22,10 +24,14 @@ export default function ClassDetailPage() {
   const [editing, setEditing] = useState(false);
   const remove = useMut(() => api(`/classes/${id}`, { method: "DELETE" }), [["classes"], ["dashboard"]], () => navigate("/classes"));
 
+  const slots = useApi<Slot[]>(["slots", "class", id], `/timetable/slots?classId=${id}`);
+
   if (isLoading) return <Loading />;
   if (error || !cls) return <ErrorBox error={error} />;
   // Admins and the lead instructor change the class itself; assistants work in it (roster, attendance, grades).
   const canManage = cls.myRole === "admin" || cls.myRole === "lead";
+  // The timetable is the truth; the free-text note only fills in for classes that have no weekly slot.
+  const times = slots.data?.length ? slots.data.map((s) => `${DAYS[s.dayOfWeek]}s ${s.startTime}–${s.endTime}`).join(", ") : slots.data && cls.schedule;
   const canWork = canManage || cls.myRole === "assistant";
 
   return (
@@ -36,6 +42,7 @@ export default function ClassDetailPage() {
       <PageHeader
         title={
           <span className="flex flex-wrap items-center gap-3">
+            {cls.school && <SchoolLogo id={cls.school.id} />}
             {cls.name}
             {cls.type !== "REGULAR" && <Badge tone={classTypeTone[cls.type]}>{classTypeLabel[cls.type]}</Badge>}
             <Badge tone={resultsStatusTone[cls.resultsStatus]}>Results: {resultsStatusLabel[cls.resultsStatus]}</Badge>
@@ -60,7 +67,7 @@ export default function ClassDetailPage() {
             {" · "}
             {cls.instructor?.name ?? "No instructor"}
             {cls.assistants.length > 0 && ` (with ${cls.assistants.map((a) => a.name).join(", ")})`} · {fmtDate(cls.startDate)} – {cls.endDate ? fmtDate(cls.endDate) : "ongoing"}
-            {cls.schedule && ` · ${cls.schedule}`}
+            {times && ` · ${times}`}
             {cls.location && ` · ${cls.location}`}
           </>
         }
@@ -88,10 +95,8 @@ export default function ClassDetailPage() {
           { id: "progress", label: "Progress" },
         ]}
       />
-      {cls.lockReason && (tab === "sessions" || tab === "grades") && (
-        <div className="mb-4 flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-          <Lock className="mt-0.5 h-4 w-4 shrink-0" /> {cls.lockReason}
-        </div>
+      {cls.lockReason && (tab === "sessions" || tab === "grades" || tab === "roster") && (
+        <LockNote cls={cls} reason={cls.lockReason} />
       )}
       {tab === "roster" && <RosterTab cls={cls} canEdit={canWork} />}
       {tab === "timetable" && <TimetableTab cls={cls} />}
@@ -172,7 +177,7 @@ function RosterTab({ cls, canEdit }: { cls: ClassDetail; canEdit: boolean }) {
     <>
       {canEdit && (
         <div className="mb-4">
-          <Button onClick={() => setEnrolling(true)}>
+          <Button disabled={!!cls.lockReason} onClick={() => setEnrolling(true)}>
             <UserPlus className="h-4 w-4" /> Enrol students
           </Button>
         </div>
@@ -208,6 +213,7 @@ function RosterTab({ cls, canEdit }: { cls: ClassDetail; canEdit: boolean }) {
                     {canEdit ? (
                       <Select
                         className="w-36 py-1"
+                        disabled={!!cls.lockReason}
                         value={e.status}
                         onChange={(ev) => setStatus.mutate({ id: e.id, status: ev.target.value as EnrollmentStatus })}
                       >
@@ -221,7 +227,7 @@ function RosterTab({ cls, canEdit }: { cls: ClassDetail; canEdit: boolean }) {
                   </td>
                   {canEdit && (
                     <td className="px-4 py-2.5 text-right">
-                      <ConfirmDelete label="Remove" onConfirm={() => unenrol.mutate(e.id)} />
+                      {!cls.lockReason && <ConfirmDelete label="Remove" onConfirm={() => unenrol.mutate(e.id)} />}
                     </td>
                   )}
                 </tr>

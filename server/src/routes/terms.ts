@@ -1,13 +1,13 @@
 import { Router } from "express";
 import { z } from "zod";
-import { h, HttpError, parse, prisma, requireAdmin, zDate } from "../lib.js";
+import { h, HttpError, parse, prisma, requireAdmin, zDate, zName } from "../lib.js";
 
 export const termsRouter = Router();
 
 const termInput = z
   .object({
-    name: z.string().trim().min(1),
-    academicYear: z.string().trim().min(1),
+    name: zName,
+    academicYear: zName,
     startDate: zDate,
     endDate: zDate,
   })

@@ -3,9 +3,10 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { api, fmtDate, fmtDay, fullName, pct, reportStatusLabel, reportStatusTone, timeRange, toDateInput, ymdLocal, type Assessment, type AttendanceStatus, type ClassDetail, type Progress, type Session, type Settings } from "../lib/api";
 import { useApi, useMut } from "../lib/hooks";
+import { okToLeave, useUnsaved } from "../lib/unsaved";
 import { Badge, Button, Card, ConfirmDelete, cx, Empty, ErrorBox, Field, Input, Loading, Modal, ProgressBar, Select, Textarea } from "./ui";
 
-const STATUSES: { id: AttendanceStatus; label: string; cls: string }[] = [
+export const STATUSES: { id: AttendanceStatus; label: string; cls: string }[] = [
   { id: "PRESENT", label: "Present", cls: "bg-emerald-500 text-white border-emerald-500" },
   { id: "LATE", label: "Late", cls: "bg-amber-400 text-white border-amber-400" },
   { id: "ABSENT", label: "Absent", cls: "bg-red-500 text-white border-red-500" },
@@ -60,7 +61,7 @@ export function SessionsTab({ cls }: { cls: ClassDetail }) {
                 return (
                   <button
                     key={s.id}
-                    onClick={() => setOpenId(s.id)}
+                    onClick={() => s.id !== openId && okToLeave() && setOpenId(s.id)}
                     className={cx("block w-full px-4 py-3 text-left hover:bg-slate-50", s.id === openId && "bg-brand-50", s.status === "CANCELLED" && "opacity-60")}
                   >
                     <div className="flex justify-between gap-2 text-sm">
@@ -124,6 +125,7 @@ function AttendanceEditor({ cls, session, onEdit, onDeleted }: { cls: ClassDetai
   const remove = useMut(() => api(`/sessions/${session.id}`, { method: "DELETE" }), keys, onDeleted);
   const dirty = students.some((e) => marks[e.studentId] !== initial[e.studentId]);
   const locked = !!cls.lockReason;
+  useUnsaved(dirty && !locked);
 
   const mark = (studentId: string, status: AttendanceStatus) => {
     setSaved(false);
@@ -324,7 +326,7 @@ export function AssessmentsTab({ cls }: { cls: ClassDetail }) {
             {data!.map((a) => (
               <button
                 key={a.id}
-                onClick={() => setOpenId(a.id)}
+                onClick={() => a.id !== open?.id && okToLeave() && setOpenId(a.id)}
                 className={cx("block w-full px-4 py-3 text-left hover:bg-slate-50", a.id === open?.id && "bg-brand-50")}
               >
                 <div className="text-sm font-medium text-slate-900">{a.title}</div>
@@ -352,6 +354,9 @@ export function AssessmentsTab({ cls }: { cls: ClassDetail }) {
   );
 }
 
+/** Accepts 7,5 as well as 7.5. */
+const toNumber = (v: string) => Number(v.trim().replace(",", "."));
+
 function GradeEditor({ cls, assessment, onEdit }: { cls: ClassDetail; assessment: Assessment; onEdit: () => void }) {
   const initial = Object.fromEntries(assessment.grades.map((g) => [g.studentId, { score: String(g.score), comment: g.comment }]));
   const [rows, setRows] = useState<Record<string, { score: string; comment: string }>>(initial);
@@ -365,7 +370,7 @@ function GradeEditor({ cls, assessment, onEdit }: { cls: ClassDetail; assessment
         body: {
           grades: students.map((e) => {
             const r = rows[e.studentId];
-            return { studentId: e.studentId, score: r && r.score.trim() !== "" ? Number(r.score) : null, comment: r?.comment ?? "" };
+            return { studentId: e.studentId, score: r && r.score.trim() !== "" ? toNumber(r.score) : null, comment: r?.comment ?? "" };
           }),
         },
       }),
@@ -378,10 +383,15 @@ function GradeEditor({ cls, assessment, onEdit }: { cls: ClassDetail; assessment
     setRows((r) => ({ ...r, [studentId]: { score: r[studentId]?.score ?? "", comment: r[studentId]?.comment ?? "", [k]: v } }));
   };
   const locked = !!cls.lockReason;
-  const invalid = students.some((e) => {
-    const s = rows[e.studentId]?.score?.trim();
-    return s && (isNaN(Number(s)) || Number(s) < 0 || Number(s) > assessment.maxScore);
+  const outOfRange = (v: string | undefined) => !!v?.trim() && !(toNumber(v) >= 0 && toNumber(v) <= assessment.maxScore);
+  const invalid = students.some((e) => outOfRange(rows[e.studentId]?.score));
+  const commentOnly = students.find((e) => rows[e.studentId]?.comment.trim() && !rows[e.studentId].score.trim());
+  const dirty = students.some((e) => {
+    const now = rows[e.studentId];
+    const was = initial[e.studentId];
+    return (now?.score.trim() ? String(toNumber(now.score)) : "") !== (was?.score ?? "") || (now?.comment ?? "") !== (was?.comment ?? "");
   });
+  useUnsaved(dirty && !locked);
 
   return (
     <Card>
@@ -420,7 +430,7 @@ function GradeEditor({ cls, assessment, onEdit }: { cls: ClassDetail; assessment
               <tbody className="divide-y divide-slate-100">
                 {students.map((e) => {
                   const r = rows[e.studentId];
-                  const bad = r?.score && (isNaN(Number(r.score)) || Number(r.score) < 0 || Number(r.score) > assessment.maxScore);
+                  const bad = outOfRange(r?.score);
                   return (
                     <tr key={e.id}>
                       <td className="py-2 pr-3 font-medium text-slate-800">{fullName(e.student)}</td>
@@ -429,7 +439,7 @@ function GradeEditor({ cls, assessment, onEdit }: { cls: ClassDetail; assessment
                           <Input
                             disabled={locked}
                             inputMode="decimal"
-                            className={cx("w-20 py-1", bad && "border-red-400 focus:border-red-500 focus:ring-red-500")}
+                            className={cx("w-20 py-1", bad && "ring-red-400 focus:ring-red-500")}
                             value={r?.score ?? ""}
                             onChange={(ev) => set(e.studentId, "score", ev.target.value)}
                             aria-label={`Score for ${fullName(e.student)}`}
@@ -452,13 +462,19 @@ function GradeEditor({ cls, assessment, onEdit }: { cls: ClassDetail; assessment
               </tbody>
             </table>
             <div className="mt-4 flex items-center justify-end gap-3">
-              {invalid && <span className="text-sm text-red-600">Scores must be between 0 and {assessment.maxScore}.</span>}
-              {saved && (
+              {invalid ? (
+                <span className="text-sm text-red-600">Scores must be numbers from 0 to {assessment.maxScore}.</span>
+              ) : commentOnly ? (
+                <span className="text-sm text-red-600">Add a score for {fullName(commentOnly.student)}: a comment can't be saved without one.</span>
+              ) : (
+                dirty && <span className="text-sm text-amber-700">Not saved yet</span>
+              )}
+              {saved && !dirty && (
                 <span className="flex items-center gap-1 text-sm text-emerald-600">
                   <Check className="h-4 w-4" /> Saved
                 </span>
               )}
-              <Button disabled={invalid || locked} loading={save.isPending} onClick={() => save.mutate()}>
+              <Button disabled={!dirty || invalid || !!commentOnly || locked} loading={save.isPending} onClick={() => save.mutate()}>
                 Save grades
               </Button>
             </div>

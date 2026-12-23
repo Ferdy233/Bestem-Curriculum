@@ -1,8 +1,8 @@
-import { Download, Eye, File as FileIcon, FileImage, FileSpreadsheet, FileText, FileVideo, Paperclip, Presentation, UploadCloud } from "lucide-react";
+import { Download, Eye, Pencil, File as FileIcon, FileImage, FileSpreadsheet, FileText, FileVideo, Paperclip, Presentation, UploadCloud } from "lucide-react";
 import { useRef, useState, type DragEvent } from "react";
-import { api, canView, fmtSize, openFile, uploadLessonFiles, type FileStorage, type LessonFile } from "../lib/api";
+import { LOCALE, api, canView, fmtSize, openFile, uploadLessonFiles, type FileStorage, type LessonFile } from "../lib/api";
 import { useApi, useMut } from "../lib/hooks";
-import { ConfirmDelete, ErrorBox, cx } from "./ui";
+import { Button, ConfirmDelete, ErrorBox, Input, cx } from "./ui";
 
 const ACCEPT = ".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.odt,.odp,.ods,.csv,.txt,.png,.jpg,.jpeg,.gif,.webp,.mp3,.mp4,.zip,.sb3,.ino,.py";
 
@@ -16,7 +16,7 @@ function iconFor(name: string) {
   return FileIcon;
 }
 
-/** Files attached to a lesson. Everyone can open them; admins can also upload and delete. */
+/** Files attached to a lesson. Everyone can open them; admins can also upload, rename and delete. */
 export function LessonFiles({ lessonId, canEdit }: { lessonId: string; canEdit: boolean }) {
   const key = ["lesson-files", lessonId];
   const { data, isLoading, error } = useApi<LessonFile[]>(key, `/lessons/${lessonId}/files`);
@@ -28,6 +28,8 @@ export function LessonFiles({ lessonId, canEdit }: { lessonId: string; canEdit: 
     return uploadLessonFiles(lessonId, files, s);
   }, refresh);
   const remove = useMut((id: string) => api(`/files/${id}`, { method: "DELETE" }), refresh);
+  const rename = useMut((v: { id: string; name: string }) => api(`/files/${v.id}`, { method: "PATCH", body: { name: v.name } }), refresh, () => setRenaming(null));
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [openError, setOpenError] = useState<unknown>(null);
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -51,7 +53,7 @@ export function LessonFiles({ lessonId, canEdit }: { lessonId: string; canEdit: 
         <Paperclip className="h-4 w-4 text-slate-400" /> Files{data?.length ? ` (${data.length})` : ""}
       </h3>
       <div className="space-y-3">
-        <ErrorBox error={error || upload.error || remove.error || openError} />
+        <ErrorBox error={error || upload.error || remove.error || rename.error || openError} />
 
         {isLoading ? (
           <p className="text-sm text-slate-400">Loading files…</p>
@@ -65,15 +67,30 @@ export function LessonFiles({ lessonId, canEdit }: { lessonId: string; canEdit: 
                     <Icon className="h-[18px] w-[18px]" />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <button
-                      type="button"
-                      onClick={() => open(f, canView(f.name) ? "view" : "download")}
-                      className="block max-w-full truncate text-left text-sm font-medium text-slate-800 hover:text-brand-700 hover:underline"
-                    >
-                      {f.name}
-                    </button>
+                    {renaming?.id === f.id ? (
+                      <form
+                        className="flex gap-2"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          rename.mutate(renaming);
+                        }}
+                      >
+                        <Input aria-label="File name" required autoFocus maxLength={200} value={renaming.name} onChange={(e) => setRenaming({ id: f.id, name: e.target.value })} />
+                        <Button type="submit" size="sm" loading={rename.isPending}>
+                          Save
+                        </Button>
+                      </form>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => open(f, canView(f.name) ? "view" : "download")}
+                        className="block max-w-full truncate text-left text-sm font-medium text-slate-800 hover:text-brand-700 hover:underline"
+                      >
+                        {f.name}
+                      </button>
+                    )}
                     <span className="block text-xs text-slate-500">
-                      {fmtSize(f.size)} · added {new Date(f.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
+                      {fmtSize(f.size)} · added {new Date(f.createdAt).toLocaleDateString(LOCALE, { day: "numeric", month: "short", year: "numeric" })}
                       {f.uploadedBy && ` by ${f.uploadedBy.name}`}
                     </span>
                   </span>
@@ -86,6 +103,11 @@ export function LessonFiles({ lessonId, canEdit }: { lessonId: string; canEdit: 
                     <button type="button" title="Download" aria-label={`Download ${f.name}`} onClick={() => open(f, "download")} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-800">
                       <Download className="h-4 w-4" />
                     </button>
+                    {canEdit && (
+                      <button type="button" title="Rename" aria-label={`Rename ${f.name}`} onClick={() => setRenaming({ id: f.id, name: f.name })} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-800">
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                    )}
                     {canEdit && <ConfirmDelete onConfirm={() => remove.mutate(f.id)} loading={remove.isPending && remove.variables === f.id} />}
                   </span>
                 </li>

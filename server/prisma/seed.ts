@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import "dotenv/config";
 import bcrypt from "bcryptjs";
 import { PrismaClient } from "@prisma/client";
@@ -47,7 +48,11 @@ const pathway = [
 
 async function main() {
   const email = (process.env.SEED_ADMIN_EMAIL ?? "admin@bestem.local").toLowerCase();
-  const password = process.env.SEED_ADMIN_PASSWORD ?? "ChangeMe123!";
+  // No built-in password: a shared default on a site anyone can reach is an open door.
+  const password = process.env.SEED_ADMIN_PASSWORD ?? "";
+  if (!(await prisma.user.count({ where: { email } })) && (password.length < 12 || /changeme/i.test(password))) {
+    throw new Error("Set SEED_ADMIN_PASSWORD in server/.env to a private password of at least 12 characters, then run this again.");
+  }
   const admin = await prisma.user.upsert({
     where: { email },
     update: {},
@@ -55,7 +60,29 @@ async function main() {
   });
   console.log(`Admin account: ${email}`);
 
-  // A current term so classes can be created straight away. (Grading defaults come from the migration.)
+  if ((await prisma.assessmentCategory.count()) === 0) {
+    await prisma.assessmentCategory.createMany({
+      data: [
+        { name: "Classwork & practicals", weight: 30, position: 0 },
+        { name: "Projects", weight: 30, position: 1 },
+        { name: "End-of-term assessment", weight: 40, position: 2 },
+      ],
+    });
+  }
+  if ((await prisma.gradeBand.count()) === 0) {
+    await prisma.gradeBand.createMany({
+      data: [
+        { grade: "A", minScore: 80, remark: "Excellent" },
+        { grade: "B", minScore: 70, remark: "Very good" },
+        { grade: "C", minScore: 60, remark: "Good" },
+        { grade: "D", minScore: 50, remark: "Satisfactory" },
+        { grade: "E", minScore: 40, remark: "Needs improvement" },
+        { grade: "F", minScore: 0, remark: "Below expectations" },
+      ],
+    });
+  }
+
+  // A current term so classes can be created straight away.
   let term = await prisma.term.findFirst({ where: { isCurrent: true } });
   if (!term && (await prisma.term.count()) === 0) {
     const y = new Date().getFullYear();
@@ -103,6 +130,7 @@ async function main() {
   }
 
   if (demo && (await prisma.student.count()) === 0) {
+    const demoPassword = randomBytes(9).toString("base64url");
     const instructor = await prisma.user.upsert({
       where: { email: "instructor@bestem.local" },
       update: {},
@@ -110,7 +138,7 @@ async function main() {
         name: "Demo Instructor",
         email: "instructor@bestem.local",
         role: "INSTRUCTOR",
-        passwordHash: await bcrypt.hash("ChangeMe123!", 10),
+        passwordHash: await bcrypt.hash(demoPassword, 10),
       },
     });
     const level = await prisma.level.findFirstOrThrow({ where: { name: "Foundation Level" } });
@@ -141,7 +169,7 @@ async function main() {
         enrollments: { create: students.map((s) => ({ studentId: s.id })) },
       },
     });
-    console.log("Demo data added: instructor@bestem.local / ChangeMe123!, 6 students, 1 class.");
+    console.log(`Demo data added: instructor@bestem.local / ${demoPassword}, 6 students, 1 class. (The password only applies if the account is new.)`);
   }
   void admin;
 }

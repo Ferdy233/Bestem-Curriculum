@@ -1,4 +1,5 @@
-import { PrismaClient, Role } from "@prisma/client";
+import { createHash } from "node:crypto";
+import { type Prisma, PrismaClient, Role } from "@prisma/client";
 import type { NextFunction, Request, Response, RequestHandler } from "express";
 import jwt from "jsonwebtoken";
 import { z, ZodError, type ZodTypeAny } from "zod";
@@ -44,22 +45,26 @@ export const h =
 
 export const parse = <T extends ZodTypeAny>(schema: T, data: unknown): z.infer<T> => schema.parse(data);
 
-export function signToken(user: AuthUser) {
-  return jwt.sign({ sub: user.id }, JWT_SECRET, { expiresIn: "12h" });
+/** Changes whenever the password does, so every token issued before a password change stops working. */
+const passwordStamp = (passwordHash: string) => createHash("sha256").update(passwordHash).digest("hex").slice(0, 16);
+
+export function signToken(user: { id: string; passwordHash: string }) {
+  return jwt.sign({ sub: user.id, pw: passwordStamp(user.passwordHash) }, JWT_SECRET, { expiresIn: "12h" });
 }
 
 async function loadUser(req: Request) {
   const header = req.headers.authorization ?? "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
   if (!token) throw new HttpError(401, "Not signed in");
-  let sub: string;
+  let claims: { sub: string; pw?: string };
   try {
-    sub = (jwt.verify(token, JWT_SECRET) as { sub: string }).sub;
+    claims = jwt.verify(token, JWT_SECRET) as typeof claims;
   } catch {
     throw new HttpError(401, "Session expired, please sign in again");
   }
-  const user = await prisma.user.findUnique({ where: { id: sub } });
+  const user = await prisma.user.findUnique({ where: { id: claims.sub } });
   if (!user || !user.active) throw new HttpError(401, "Account not active");
+  if (claims.pw !== passwordStamp(user.passwordHash)) throw new HttpError(401, "Please sign in again");
   req.user = { id: user.id, role: user.role, name: user.name, email: user.email };
 }
 
@@ -76,6 +81,36 @@ export const isAdmin = (req: Request) => req.user?.role === "ADMIN";
 
 /** Classes a user works in: as lead instructor or as an assistant. Use inside a Class `where`. */
 export const classesOf = (userId: string) => ({ OR: [{ instructorId: userId }, { assistants: { some: { id: userId } } }] });
+
+/** Students this user may add to a class: everyone for admins; for instructors, their own and those of their schools. */
+export async function enrollableBy(req: Request): Promise<Prisma.StudentWhereInput> {
+  if (isAdmin(req)) return {};
+  const mine = await prisma.class.findMany({ where: classesOf(req.user!.id), select: { school: { select: { name: true } } } });
+  const schools = [...new Set(mine.flatMap((c) => (c.school ? [c.school.name] : [])))];
+  return {
+    OR: [
+      { school: "", enrollments: { none: {} } }, // just registered, not placed anywhere yet
+      { enrollments: { some: { class: classesOf(req.user!.id) } } },
+      ...schools.map((name) => ({ school: { equals: name, mode: "insensitive" as const } })),
+    ],
+  };
+}
+
+/** Instructors only see events they're invited to. Use inside an Event `where`. */
+export const eventsVisibleTo = (req: Request) => (isAdmin(req) ? {} : { instructors: { some: { id: req.user!.id } } });
+
+/** Penalties that count right now. No end date means until an admin lifts it. */
+export const activeSanctions = (userId: string) =>
+  prisma.sanction.findMany({
+    where: { userId, lifted: false, OR: [{ until: null }, { until: { gt: new Date() } }] },
+    orderBy: { createdAt: "desc" },
+  });
+
+/** Refuses posting, commenting, chat and picture uploads while an admin has paused this person. */
+export async function assertCanPost(req: Request) {
+  const pause = (await activeSanctions(req.user!.id)).find((s) => s.kind === "PAUSE");
+  if (pause) throw new HttpError(403, `You can't post or chat ${pause.until ? `until ${pause.until.toISOString().slice(0, 10)}` : "for now"}. Reason: ${pause.reason} You can appeal on the News feed page.`);
+}
 
 /** Throws unless the user is an admin, the class's lead instructor or one of its assistants. */
 export async function assertClassAccess(req: Request, classId: string) {
@@ -142,4 +177,9 @@ export const errorHandler = (err: unknown, _req: Request, res: Response, _next: 
 // Common field schemas
 export const zDate = z.coerce.date();
 export const zOptDate = z.union([z.coerce.date(), z.literal("").transform(() => null), z.null()]).optional();
-export const zId = z.string().min(1);
+export const zId = z.string().min(1).max(64);
+/** Every free-text field has a limit, so one bad paste can't break pages, exports or report cards. */
+export const zName = z.string().trim().min(1).max(120);
+export const zShort = z.string().trim().max(200);
+export const zLong = z.string().max(5000);
+export const zEmail = z.string().trim().email().max(200);

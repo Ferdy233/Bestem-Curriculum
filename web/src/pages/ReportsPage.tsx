@@ -220,8 +220,10 @@ function MissingList({ sessions, today }: { sessions: ReportSession[]; today: st
 }
 
 export function RemindButton({ instructorId, label = "Send reminder" }: { instructorId: string; label?: string }) {
-  const remind = useMut(() => api<{ outstanding: number }>(`/instructors/${instructorId}/remind`, { body: {} }), [["email-log"]]);
-  if (remind.data) return <span className="text-sm text-emerald-700">Reminder sent ✓</span>;
+  const remind = useMut(() => api<{ result: "SENT" | "FAILED" | "LOGGED" | "DUPLICATE" | "SKIPPED"; outstanding: number }>(`/instructors/${instructorId}/remind`, { body: {} }), [["email-log"]]);
+  if (remind.data?.result === "SENT") return <span className="text-sm text-emerald-700">Reminder sent ✓</span>;
+  if (remind.data)
+    return <span className="text-sm text-red-700">{remind.data.result === "LOGGED" ? "Not sent: email isn't set up yet" : "Not sent: the email failed"}</span>;
   return (
     <span className="inline-flex items-center gap-2">
       {remind.error && <span className="text-xs text-red-600">{remind.error.message}</span>}

@@ -1,19 +1,20 @@
 import { Router } from "express";
 import { z } from "zod";
-import { assertClassAccess, assertClassEditable, assertClassLead, classesOf, h, HttpError, isAdmin, lockReason, parse, prisma, zDate, zId, zOptDate } from "../lib.js";
+import { attendanceWrites } from "../bulk.js";
+import { assertClassAccess, assertClassEditable, assertClassLead, classesOf, h, HttpError, isAdmin, lockReason, parse, prisma, zDate, zId, zLong, zName, zOptDate, zShort, enrollableBy } from "../lib.js";
 
 export const classesRouter = Router();
 
 const classInput = z.object({
-  name: z.string().trim().min(1),
+  name: zName,
   termId: zId,
   schoolId: zId,
   levelId: zId,
   instructorId: zId.nullable().optional(),
   startDate: zDate,
   endDate: zOptDate,
-  schedule: z.string().default(""),
-  location: z.string().default(""),
+  schedule: zShort.default(""),
+  location: zShort.default(""),
   type: z.enum(["REGULAR", "SATURDAY", "SUMMER", "HOLIDAY"]).default("REGULAR"),
   /** Admins only. */
   assistantIds: z.array(zId).max(20).optional(),
@@ -88,12 +89,24 @@ async function assertOpenTerm(termId: string | undefined) {
   if (t.status === "CLOSED") throw new HttpError(400, "That term is closed");
 }
 
+/**
+ * Instructors pick up new classes only at schools they already teach at. Otherwise anyone could open a class
+ * at another school and enrol its students to read their guardians' contact details.
+ */
+async function assertOwnSchool(req: Parameters<typeof isAdmin>[0], schoolId: string | undefined) {
+  if (isAdmin(req) || !schoolId) return;
+  if (!(await prisma.class.count({ where: { AND: [{ schoolId }, classesOf(req.user!.id)] } }))) {
+    throw new HttpError(403, "You don't teach at this school yet. Ask an admin to set up your first class there.");
+  }
+}
+
 /** Admins create any class; instructors create classes they teach themselves. */
 classesRouter.post(
   "/classes",
   h(async (req, res) => {
     const { assistantIds, ...d } = parse(classInput, req.body);
     await assertOpenTerm(d.termId);
+    await assertOwnSchool(req, d.schoolId);
     if (!isAdmin(req)) {
       if (assistantIds?.length) throw new HttpError(403, "Only admins can add assistant instructors");
       d.instructorId = req.user!.id;
@@ -114,6 +127,7 @@ classesRouter.patch(
       delete d.instructorId;
     }
     if (d.termId) await assertOpenTerm(d.termId);
+    await assertOwnSchool(req, d.schoolId);
     const lead = d.instructorId !== undefined ? d.instructorId : cls.instructorId;
     // A new lead who was an assistant stops being one.
     const assistants =
@@ -154,8 +168,13 @@ classesRouter.delete(
 classesRouter.post(
   "/classes/:id/enrollments",
   h(async (req, res) => {
-    await assertClassAccess(req, req.params.id);
-    const { studentIds } = parse(z.object({ studentIds: z.array(zId).min(1) }), req.body);
+    await assertClassEditable(req, req.params.id);
+    const { studentIds } = parse(z.object({ studentIds: z.array(zId).min(1).max(1000) }), req.body);
+    if (!isAdmin(req)) {
+      const wanted = [...new Set(studentIds)];
+      const allowed = await prisma.student.count({ where: { AND: [{ id: { in: wanted } }, await enrollableBy(req)] } });
+      if (allowed !== wanted.length) throw new HttpError(403, "You can only enrol students from the schools you teach at. Ask an admin to add the others.");
+    }
     // Only add students who aren't enrolled yet (MongoDB has no "skip duplicates" on insert).
     const already = new Set(
       (await prisma.enrollment.findMany({ where: { classId: req.params.id, studentId: { in: studentIds } }, select: { studentId: true } })).map((e) => e.studentId),
@@ -173,7 +192,8 @@ classesRouter.post(
 async function assertEnrollmentAccess(req: Parameters<typeof isAdmin>[0], enrollmentId: string) {
   const e = await prisma.enrollment.findUnique({ where: { id: enrollmentId }, select: { classId: true } });
   if (!e) throw new HttpError(404, "Enrolment not found");
-  await assertClassAccess(req, e.classId);
+  // Once results are submitted or published the roster is part of the record.
+  await assertClassEditable(req, e.classId);
 }
 
 classesRouter.patch(
@@ -208,7 +228,7 @@ const sessionInput = z.object({
   startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
   endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
   lessonId: zId.nullable().optional(),
-  notes: z.string().default(""),
+  notes: zLong.default(""),
 });
 
 async function assertLessonInClass(classId: string, lessonId: string | null | undefined) {
@@ -290,17 +310,7 @@ classesRouter.put(
     const bad = records.find((r) => !enrolled.has(r.studentId));
     if (bad) throw new HttpError(400, "A student in the list isn't enrolled in this class");
 
-    await prisma.$transaction(
-      records.map((r) =>
-        r.status
-          ? prisma.attendance.upsert({
-              where: { sessionId_studentId: { sessionId: req.params.id, studentId: r.studentId } },
-              create: { sessionId: req.params.id, studentId: r.studentId, status: r.status },
-              update: { status: r.status },
-            })
-          : prisma.attendance.deleteMany({ where: { sessionId: req.params.id, studentId: r.studentId } }),
-      ),
-    );
+    await prisma.$transaction(await attendanceWrites(req.params.id, records));
     res.json({ ok: true });
   }),
 );

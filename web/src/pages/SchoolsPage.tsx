@@ -4,6 +4,8 @@ import { Link } from "react-router-dom";
 import { api, type School } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useApi, useMut } from "../lib/hooks";
+import { locate, readPlace } from "../lib/locate";
+import { LogoPicker, SchoolLogo } from "../components/SchoolLogo";
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Loading, Modal, PageHeader, Textarea } from "../components/ui";
 
 export default function SchoolsPage() {
@@ -40,8 +42,9 @@ export default function SchoolsPage() {
           {list.map((s) => (
             <Link key={s.id} to={`/schools/${s.id}`}>
               <Card className="h-full p-5 transition-shadow hover:shadow-md">
-                <div className="flex items-start justify-between gap-2">
-                  <h2 className="font-semibold text-slate-900">{s.name}</h2>
+                <div className="flex items-center gap-3">
+                  <SchoolLogo id={s.id} className="h-14 w-14" />
+                  <h2 className="min-w-0 flex-1 font-semibold text-slate-900">{s.name}</h2>
                   {!s.active && <Badge>Inactive</Badge>}
                 </div>
                 {s.area && (
@@ -80,10 +83,18 @@ export function SchoolFormModal({ school, onClose }: { school?: School; onClose:
     contactEmail: school?.contactEmail ?? "",
     notes: school?.notes ?? "",
     active: school?.active ?? true,
+    logo: school?.logo ?? null,
   });
+  const [place, setPlace] = useState(school?.lat != null && school.lng != null ? `${school.lat}, ${school.lng}` : "");
+  const point = readPlace(place);
+  const badPlace = !!place.trim() && !point;
+  const here = useMut(locate, [], (c) => setPlace(`${c.latitude.toFixed(6)}, ${c.longitude.toFixed(6)}`));
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((s) => ({ ...s, [k]: e.target.value }));
   const save = useMut(
-    () => (school ? api(`/schools/${school.id}`, { method: "PATCH", body: f }) : api("/schools", { body: f })),
+    () => {
+      const body = { ...f, lat: point?.lat ?? null, lng: point?.lng ?? null };
+      return school ? api(`/schools/${school.id}`, { method: "PATCH", body }) : api("/schools", { body });
+    },
     [["schools"], ["school"]],
     onClose,
   );
@@ -95,6 +106,7 @@ export function SchoolFormModal({ school, onClose }: { school?: School; onClose:
     <Modal open onClose={onClose} title={school ? "Edit school" : "Add school"} wide>
       <form onSubmit={submit} className="space-y-4">
         <ErrorBox error={save.error} />
+        <LogoPicker value={f.logo} onChange={(logo) => setF((s) => ({ ...s, logo }))} />
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="School name" className="sm:col-span-2">
             <Input required value={f.name} onChange={set("name")} placeholder="e.g. Achimota School" />
@@ -115,6 +127,13 @@ export function SchoolFormModal({ school, onClose }: { school?: School; onClose:
             <Input type="email" value={f.contactEmail} onChange={set("contactEmail")} />
           </Field>
         </div>
+        <Field label="Location on the map" hint={badPlace ? "That has no coordinates in it. In Google Maps, press and hold on the school and copy the two numbers." : "Staff who clock in away from here are flagged. Paste the two numbers from Google Maps, or press the button while at the school."}>
+          <Input value={place} aria-invalid={badPlace} onChange={(e) => setPlace(e.target.value)} placeholder="e.g. 5.603700, -0.187000" />
+        </Field>
+        <Button type="button" size="sm" variant="secondary" loading={here.isPending} onClick={() => here.mutate()}>
+          <MapPin className="h-3.5 w-3.5" /> Use where I am now
+        </Button>
+        <ErrorBox error={here.error} />
         <Field label="Notes" hint="Gate access, parking, lab availability, term dates…">
           <Textarea value={f.notes} onChange={set("notes")} />
         </Field>
@@ -128,7 +147,7 @@ export function SchoolFormModal({ school, onClose }: { school?: School; onClose:
           <Button type="button" variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" loading={save.isPending}>
+          <Button type="submit" disabled={badPlace} loading={save.isPending}>
             Save
           </Button>
         </div>

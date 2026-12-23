@@ -1,8 +1,9 @@
 import { Prisma } from "@prisma/client";
 import { Router } from "express";
 import { z } from "zod";
+import { resultWrites } from "../bulk.js";
 import { assertClassAccess, assertClassEditable, h, HttpError, isAdmin, lockReason, parse, prisma, requireAdmin, zId } from "../lib.js";
-import { classResultsView, computeClassResults, snapshotResults } from "../results.js";
+import { classResultsView, computeClassResults, gradingRules, snapshotResults } from "../results.js";
 
 export const resultsRouter = Router();
 
@@ -33,18 +34,15 @@ resultsRouter.put(
     if (remarks.some((r) => !enrolled.has(r.studentId))) throw new HttpError(400, "A student in the list isn't enrolled in this class");
     const admin = isAdmin(req);
     await prisma.$transaction(
-      remarks.map((r) => {
-        const data = {
+      await resultWrites(
+        req.params.id,
+        remarks.map((r) => ({
+          studentId: r.studentId,
           ...(r.instructorRemark !== undefined ? { instructorRemark: r.instructorRemark } : {}),
           // Only admins write the head-of-centre remark.
           ...(admin && r.adminRemark !== undefined ? { adminRemark: r.adminRemark } : {}),
-        };
-        return prisma.termResult.upsert({
-          where: { classId_studentId: { classId: req.params.id, studentId: r.studentId } },
-          create: { classId: req.params.id, studentId: r.studentId, ...data },
-          update: data,
-        });
-      }),
+        })),
+      ),
     );
     res.json({ ok: true });
   }),
@@ -58,7 +56,7 @@ function checkMissing(r: Awaited<ReturnType<typeof computeClassResults>>, body: 
     throw new HttpError(
       409,
       `${missing.length} student(s) have ungraded assessments: ${missing.map((x) => `${x.student.firstName} ${x.student.lastName}`).join(", ")}. ` +
-        "Their results would be worked out without those assessments.",
+        "Anyone with nothing recorded in a whole category will show as Incomplete, with no grade or position.",
       "MISSING_GRADES",
     );
   }
@@ -130,7 +128,8 @@ resultsRouter.get(
       orderBy: { name: "asc" },
       select: { id: true },
     });
-    const views = await Promise.all(classes.map((c) => classResultsView(c.id)));
+    const shared = await gradingRules();
+    const views = await Promise.all(classes.map((c) => classResultsView(c.id, shared)));
     res.json(
       views.map((v) => ({
         ...v.classInfo,

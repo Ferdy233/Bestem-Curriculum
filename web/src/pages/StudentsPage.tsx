@@ -240,9 +240,25 @@ const COLUMNS: { key: string; label: string; aliases: string[] }[] = [
   { key: "notes", label: "Notes", aliases: ["notes", "note"] },
 ];
 
-const normGender = (v: string): Gender => {
+/** null = something was written but we don't know what it means. */
+const normGender = (v: string): Gender | null => {
   const s = v.trim().toLowerCase();
-  return s.startsWith("f") ? "FEMALE" : s.startsWith("m") ? "MALE" : "UNSPECIFIED";
+  if (["f", "female", "girl", "g", "woman"].includes(s)) return "FEMALE";
+  if (["m", "male", "boy", "b", "man"].includes(s)) return "MALE";
+  return ["", "-", "—", "unspecified", "prefer not to say"].includes(s) ? "UNSPECIFIED" : null;
+};
+
+/** Reads 2014-05-02 and Ghana-style 02/05/2014 (day first). Returns YYYY-MM-DD, "" for empty, or null if it isn't a real date. */
+const normDate = (v: string): string | null => {
+  const s = v.trim();
+  if (!s) return "";
+  const iso = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+  const dmy = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+  const [y, m, d] = iso ? [iso[1], iso[2], iso[3]] : dmy ? [dmy[3], dmy[2], dmy[1]] : [];
+  if (!y || !m || !d) return null;
+  const out = `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+  const t = new Date(`${out}T00:00:00Z`);
+  return !isNaN(t.getTime()) && t.toISOString().startsWith(out) && t <= new Date() ? out : null;
 };
 
 function ImportModal({ onClose }: { onClose: () => void }) {
@@ -274,8 +290,8 @@ function ImportModal({ onClose }: { onClose: () => void }) {
         body: {
           students: rows!.map((r) => ({
             ...r,
-            gender: normGender(r.gender ?? ""),
-            dateOfBirth: r.dateOfBirth || undefined,
+            gender: normGender(r.gender ?? "") ?? "UNSPECIFIED",
+            dateOfBirth: normDate(r.dateOfBirth ?? "") || undefined,
             admissionNo: r.admissionNo || undefined,
           })),
         },
@@ -284,6 +300,16 @@ function ImportModal({ onClose }: { onClose: () => void }) {
     (r) => setDone(r.created),
   );
   const rowErrors = save.error instanceof ApiError ? ((save.error.data as { rows?: { row: number; error: string }[] })?.rows ?? []) : [];
+
+  // Checked here so nothing is sent until every row can be read.
+  const problems = (rows ?? []).map((r) =>
+    [
+      (!r.firstName || !r.lastName) && "First and last name are both needed",
+      normDate(r.dateOfBirth ?? "") === null && `“${r.dateOfBirth}” isn't a date we can read. Write it as 25/12/2014`,
+      normGender(r.gender ?? "") === null && `“${r.gender}” isn't a gender we know. Write Female or Male`,
+    ].filter(Boolean),
+  );
+  const badRows = problems.filter((p) => p.length).length;
 
   return (
     <Modal open onClose={onClose} title="Import students from CSV" wide>
@@ -297,9 +323,9 @@ function ImportModal({ onClose }: { onClose: () => void }) {
       ) : (
         <div className="space-y-4">
           <p className="text-sm text-slate-600">
-            Save your spreadsheet as CSV with a header row. “First name” and “Last name” are required; other columns are optional. Dates should be
-            written as YYYY-MM-DD.{" "}
-            <button className="text-brand-700 underline" onClick={() => downloadCsv("students-template.csv", COLUMNS.map((c) => c.label), [["", "Ama", "Mensah", "Female", "2014-05-02", "Ridge School", "Akua Mensah", "024 000 0000", "", ""]])}>
+            Save your spreadsheet as CSV with a header row. “First name” and “Last name” are required; other columns are optional. Write
+            dates day first, such as 25/12/2014.{" "}
+            <button className="text-brand-700 underline" onClick={() => downloadCsv("students-template.csv", COLUMNS.map((c) => c.label), [["", "Ama", "Mensah", "Female", "02/05/2014", "Ridge School", "Akua Mensah", "024 000 0000", "", ""]])}>
               Download template
             </button>
           </p>
@@ -322,14 +348,18 @@ function ImportModal({ onClose }: { onClose: () => void }) {
                     {rows.map((r, i) => {
                       const err = rowErrors.find((e) => e.row === i + 1);
                       return (
-                        <tr key={i} className={err ? "bg-red-50" : ""}>
+                        <tr key={i} className={err || problems[i].length ? "bg-red-50" : ""}>
                           <td className="px-2 py-1 text-slate-400">{i + 1}</td>
                           <td className="px-2 py-1">
                             {r.firstName} {r.lastName}
-                            {err && <div className="text-red-600">{err.error}</div>}
+                            {[...problems[i], err?.error].filter(Boolean).map((p) => (
+                              <div key={String(p)} className="text-red-600">
+                                {p}
+                              </div>
+                            ))}
                           </td>
-                          <td className="px-2 py-1">{genderLabel[normGender(r.gender ?? "")]}</td>
-                          <td className="px-2 py-1">{r.dateOfBirth ? fmtDate(r.dateOfBirth) : "—"}</td>
+                          <td className="px-2 py-1">{genderLabel[normGender(r.gender ?? "") ?? "UNSPECIFIED"]}</td>
+                          <td className="px-2 py-1">{fmtDate(normDate(r.dateOfBirth ?? ""))}</td>
                           <td className="px-2 py-1">{r.guardianName || "—"}</td>
                         </tr>
                       );
@@ -339,12 +369,16 @@ function ImportModal({ onClose }: { onClose: () => void }) {
               </div>
               <ErrorBox error={save.error} />
               <div className="flex items-center justify-between">
-                <span className="text-sm text-slate-500">{rows.length} row(s) ready</span>
+                {badRows ? (
+                  <span className="text-sm text-red-700">Fix {badRows} row(s) in your file, then choose it again.</span>
+                ) : (
+                  <span className="text-sm text-slate-500">{rows.length} row(s) ready</span>
+                )}
                 <div className="flex gap-2">
                   <Button variant="secondary" onClick={onClose}>
                     Cancel
                   </Button>
-                  <Button loading={save.isPending} onClick={() => save.mutate()}>
+                  <Button loading={save.isPending} disabled={badRows > 0} onClick={() => save.mutate()}>
                     Import {rows.length}
                   </Button>
                 </div>

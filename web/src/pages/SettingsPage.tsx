@@ -1,6 +1,6 @@
 import { Check, Mail, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, type EmailLog, type Settings } from "../lib/api";
+import { LOCALE, api, type EmailLog, type Settings } from "../lib/api";
 import { useApi, useMut } from "../lib/hooks";
 import { Badge, Button, Card, ErrorBox, Field, Input, Loading, PageHeader, Textarea } from "../components/ui";
 
@@ -16,6 +16,7 @@ export default function SettingsPage() {
         <BandsCard data={data} />
         <ReportCard data={data} />
         <RemindersCard data={data} />
+        <ClockInCard data={data} />
         <EmailLogCard />
       </div>
     </>
@@ -138,6 +139,40 @@ function BandsCard({ data }: { data: Settings }) {
             Save scale
           </Button>
         </div>
+      </div>
+    </Card>
+  );
+}
+
+function ClockInCard({ data }: { data: Settings }) {
+  const { workStart, lateInviteMinutes, lateInviteCount, missedWarnCount } = data.settings;
+  const [f, setF] = useState({ workStart, lateInviteMinutes: String(lateInviteMinutes), lateInviteCount: String(lateInviteCount), missedWarnCount: String(missedWarnCount) });
+  const [saved, setSaved] = useState(false);
+  useEffect(() => setSaved(false), [f]);
+  const save = useMut(() => api("/settings", { method: "PATCH", body: f }), [["settings"]], () => setTimeout(() => setSaved(true)));
+  const number = (k: "lateInviteMinutes" | "lateInviteCount" | "missedWarnCount", label: string, hint: string) => (
+    <Field label={label} hint={hint}>
+      <Input type="number" min={1} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
+    </Field>
+  );
+  return (
+    <Card className="p-5 lg:col-span-2">
+      <h2 className="font-semibold text-slate-900">Clock-in and attendance warnings</h2>
+      <p className="mb-4 text-sm text-slate-500">Every late day brings a warning. Weekend clock-ins are recorded but never late. Counts start again each month.</p>
+      <ErrorBox error={save.error} />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Late from" hint="At 08:00, clocking in at 07:59 is on time and 08:00 is late.">
+          <Input type="time" value={f.workStart} onChange={(e) => setF({ ...f, workStart: e.target.value })} />
+        </Field>
+        {number("lateInviteMinutes", "Head office invitation after (minutes late)", "Being this late once brings an invitation.")}
+        {number("lateInviteCount", "Head office invitation after (late days)", "Reaching this many late days in a month brings an invitation.")}
+        {number("missedWarnCount", "Warning after (missed sessions)", "Fewer than this in a month brings a reminder only.")}
+      </div>
+      <div className="mt-4 flex items-center justify-end gap-3">
+        <Saved show={saved} />
+        <Button loading={save.isPending} onClick={() => save.mutate()}>
+          Save
+        </Button>
       </div>
     </Card>
   );
@@ -270,7 +305,7 @@ function EmailLogCard() {
                 <Badge tone={logTone[m.status]}>{m.status === "LOGGED" ? "not sent" : m.status.toLowerCase()}</Badge>
               </div>
               <div className="text-xs text-slate-500">
-                {m.to} · {new Date(m.createdAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                {m.to} · {new Date(m.createdAt).toLocaleString(LOCALE, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
                 {m.error && <span className="text-red-600"> · {m.error}</span>}
               </div>
             </li>

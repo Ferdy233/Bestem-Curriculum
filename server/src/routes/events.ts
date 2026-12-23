@@ -1,7 +1,9 @@
 import { Router } from "express";
 import { z } from "zod";
-import { h, HttpError, isAdmin, parse, prisma, requireAdmin } from "../lib.js";
+import { eventsVisibleTo, h, HttpError, isAdmin, parse, prisma, requireAdmin, zId } from "../lib.js";
 import { APP_URL, sendMail } from "../mailer.js";
+import { attachPictures, pictureOrder } from "./pictures.js";
+import { removeStored } from "./files.js";
 import { addDays, dateOnly, localDate, prettyDate, ymd } from "../time.js";
 
 export const eventsRouter = Router();
@@ -23,6 +25,8 @@ const eventInput = z
     location: z.string().max(300).default(""),
     schoolIds: z.array(z.string().min(1)).default([]),
     instructorIds: z.array(z.string().min(1)).default([]),
+    /** In order: the first picture is the cover. Left out, the pictures stay as they are. */
+    pictureIds: z.array(zId).max(30).optional(),
   })
   .refine((e) => !e.startTime || !e.endTime || e.endTime > e.startTime, { message: "must be after the start time", path: ["endTime"] });
 
@@ -30,10 +34,8 @@ const include = {
   schools: { select: { id: true, name: true, contactName: true, contactEmail: true }, orderBy: { name: "asc" } },
   instructors: { select: { id: true, name: true, email: true, active: true }, orderBy: { name: "asc" } },
   createdBy: { select: { id: true, name: true } },
+  pictures: pictureOrder,
 } as const;
-
-/** Instructors only see events they're invited to. */
-const visibleTo = (req: Parameters<typeof isAdmin>[0]) => (isAdmin(req) ? {} : { instructors: { some: { id: req.user!.id } } });
 
 eventsRouter.get(
   "/events",
@@ -42,7 +44,7 @@ eventsRouter.get(
     const today = dateOnly(localDate());
     res.json(
       await prisma.event.findMany({
-        where: { ...visibleTo(req), date: past ? { lt: today } : { gte: today } },
+        where: { ...eventsVisibleTo(req), date: past ? { lt: today } : { gte: today } },
         orderBy: past ? [{ date: "desc" }, { startTime: "desc" }] : [{ date: "asc" }, { startTime: "asc" }],
         include,
         take: past ? 100 : undefined,
@@ -54,7 +56,7 @@ eventsRouter.get(
 eventsRouter.get(
   "/events/:id",
   h(async (req, res) => {
-    const event = await prisma.event.findFirst({ where: { id: req.params.id, ...visibleTo(req) }, include });
+    const event = await prisma.event.findFirst({ where: { id: req.params.id, ...eventsVisibleTo(req) }, include });
     if (!event) throw new HttpError(404, "Event not found");
     res.json(event);
   }),
@@ -81,9 +83,9 @@ eventsRouter.post(
         schools: { connect: d.schoolIds.map((id) => ({ id })) },
         instructors: { connect: d.instructorIds.map((id) => ({ id })) },
       },
-      include,
     });
-    res.status(201).json(event);
+    if (d.pictureIds) await attachPictures(req, { eventId: event.id }, d.pictureIds);
+    res.status(201).json(await prisma.event.findUnique({ where: { id: event.id }, include }));
   }),
 );
 
@@ -92,16 +94,28 @@ eventsRouter.put(
   requireAdmin,
   h(async (req, res) => {
     const d = parse(eventInput, req.body);
-    const event = await prisma.event.update({
+    await prisma.event.update({
       where: { id: req.params.id },
       data: {
         ...toData(d),
         schools: { set: d.schoolIds.map((id) => ({ id })) },
         instructors: { set: d.instructorIds.map((id) => ({ id })) },
       },
-      include,
     });
-    res.json(event);
+    if (d.pictureIds) await attachPictures(req, { eventId: req.params.id }, d.pictureIds);
+    res.json(await prisma.event.findUnique({ where: { id: req.params.id }, include }));
+  }),
+);
+
+/** Anyone who can see the event can add photos to it, for example of the day itself. */
+eventsRouter.post(
+  "/events/:id/pictures",
+  h(async (req, res) => {
+    const { pictureIds } = parse(z.object({ pictureIds: z.array(zId).min(1).max(30) }), req.body);
+    const event = await prisma.event.findFirst({ where: { id: req.params.id, ...eventsVisibleTo(req) }, select: { id: true, pictures: pictureOrder } });
+    if (!event) throw new HttpError(404, "Event not found");
+    await attachPictures(req, { eventId: event.id }, [...event.pictures.map((p) => p.id), ...pictureIds]);
+    res.status(201).end();
   }),
 );
 
@@ -109,11 +123,13 @@ eventsRouter.delete(
   "/events/:id",
   requireAdmin,
   h(async (req, res) => {
+    const pictures = await prisma.picture.findMany({ where: { eventId: req.params.id }, select: { storedName: true } });
     // MongoDB keeps many-to-many links as id lists on both sides: unlink first so no stale ids are left behind.
     await prisma.$transaction([
       prisma.event.update({ where: { id: req.params.id }, data: { schools: { set: [] }, instructors: { set: [] } } }),
       prisma.event.delete({ where: { id: req.params.id } }),
     ]);
+    await removeStored(pictures.map((p) => p.storedName));
     res.status(204).end();
   }),
 );

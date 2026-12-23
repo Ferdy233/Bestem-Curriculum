@@ -51,9 +51,9 @@ export default function ResultsPage() {
         <div className="mb-4 rounded-lg border border-slate-200 bg-slate-100 px-3.5 py-2.5 text-sm text-slate-700">This term is closed. All its results are final.</div>
       )}
       <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <Stat label="Draft" value={count("DRAFT")} icon={<PencilLine />} />
-        <Stat label="Awaiting approval" value={count("SUBMITTED")} icon={<Clock />} highlight={count("SUBMITTED") > 0} />
-        <Stat label="Published" value={count("PUBLISHED")} icon={<CheckCircle2 />} />
+        <Stat label="Draft" value={data ? count("DRAFT") : "…"} icon={<PencilLine />} />
+        <Stat label="Awaiting approval" value={data ? count("SUBMITTED") : "…"} icon={<Clock />} highlight={count("SUBMITTED") > 0} />
+        <Stat label="Published" value={data ? count("PUBLISHED") : "…"} icon={<CheckCircle2 />} />
       </div>
       {isLoading ? (
         <Loading />

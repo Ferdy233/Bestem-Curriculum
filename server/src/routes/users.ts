@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import { Router } from "express";
 import { z } from "zod";
-import { classesOf, h, HttpError, parse, prisma, requireAdmin } from "../lib.js";
+import { classesOf, h, HttpError, parse, prisma, requireAdmin, zEmail, zName, zShort } from "../lib.js";
 import { dateOnly, localDate } from "../time.js";
 
 export const usersRouter = Router();
@@ -22,12 +22,12 @@ usersRouter.post(
   h(async (req, res) => {
     const d = parse(
       z.object({
-        name: z.string().trim().min(1),
-        email: z.string().email(),
+        name: zName,
+        email: zEmail,
         role: z.enum(["ADMIN", "INSTRUCTOR"]),
-        phone: z.string().default(""),
+        phone: zShort.default(""),
         emailReminders: z.boolean().default(true),
-        password: z.string().min(8, "must be at least 8 characters"),
+        password: z.string().min(8, "must be at least 8 characters").max(200),
       }),
       req.body,
     );
@@ -45,13 +45,13 @@ usersRouter.patch(
   h(async (req, res) => {
     const d = parse(
       z.object({
-        name: z.string().trim().min(1).optional(),
-        email: z.string().email().optional(),
+        name: zName.optional(),
+        email: zEmail.optional(),
         role: z.enum(["ADMIN", "INSTRUCTOR"]).optional(),
         active: z.boolean().optional(),
-        phone: z.string().optional(),
+        phone: zShort.optional(),
         emailReminders: z.boolean().optional(),
-        password: z.string().min(8, "must be at least 8 characters").optional().or(z.literal("")),
+        password: z.string().min(8, "must be at least 8 characters").max(200).optional().or(z.literal("")),
       }),
       req.body,
     );

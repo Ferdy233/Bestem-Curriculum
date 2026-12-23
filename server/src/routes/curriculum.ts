@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { h, HttpError, parse, prisma, requireAdmin, zId } from "../lib.js";
+import { h, HttpError, parse, prisma, requireAdmin, zId, zLong, zName, zShort } from "../lib.js";
 import { fileSelect, removeStored, storedNamesWhere } from "./files.js";
 
 export const curriculumRouter = Router();
@@ -8,29 +8,29 @@ export const curriculumRouter = Router();
 const byPosition = { orderBy: { position: "asc" as const } };
 
 const programInput = z.object({
-  name: z.string().trim().min(1),
-  description: z.string().default(""),
+  name: zName,
+  description: zLong.default(""),
   published: z.boolean().default(false),
 });
 const levelInput = z.object({
-  name: z.string().trim().min(1),
-  description: z.string().default(""),
-  ageGroup: z.string().default(""),
+  name: zName,
+  description: zLong.default(""),
+  ageGroup: zShort.default(""),
   durationWeeks: z.coerce.number().int().min(1).max(260).default(12),
 });
 const moduleInput = z
   .object({
-    name: z.string().trim().min(1),
-    description: z.string().default(""),
+    name: zName,
+    description: zLong.default(""),
     startWeek: z.coerce.number().int().min(1).default(1),
     endWeek: z.coerce.number().int().min(1).default(1),
   })
   .refine((m) => m.endWeek >= m.startWeek, { message: "End week must be on or after start week", path: ["endWeek"] });
 const lessonInput = z.object({
-  title: z.string().trim().min(1),
-  objectives: z.string().default(""),
-  materials: z.string().default(""),
-  activities: z.string().default(""),
+  title: zName,
+  objectives: zLong.default(""),
+  materials: zLong.default(""),
+  activities: zLong.default(""),
   durationMinutes: z.coerce.number().int().min(5).max(600).default(60),
 });
 

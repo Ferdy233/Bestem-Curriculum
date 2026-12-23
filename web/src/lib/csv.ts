@@ -1,3 +1,12 @@
+/** Excel saves "CSV" with semicolons or tabs in some countries: use whichever the header row has most of. */
+function delimiter(src: string) {
+  const header = src.slice(0, (src.search(/[\r\n]/) + 1 || src.length + 1) - 1).replace(/"[^"]*"/g, "");
+  return [",", ";", "\t"].map((d) => [d, header.split(d).length] as const).sort((a, b) => b[1] - a[1])[0][0];
+}
+
+/** Undoes the apostrophe that downloadCsv puts in front of formula-looking cells. */
+const unguard = (s: string) => (/^'[=+\-@]/.test(s) ? s.slice(1) : s);
+
 /** Minimal RFC 4180 CSV parser: handles quoted fields, escaped quotes and newlines inside quotes. */
 export function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
@@ -5,6 +14,7 @@ export function parseCsv(text: string): string[][] {
   let field = "";
   let quoted = false;
   const src = text.replace(/^﻿/, "");
+  const sep = delimiter(src);
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
     if (quoted) {
@@ -14,7 +24,7 @@ export function parseCsv(text: string): string[][] {
       } else if (c === '"') quoted = false;
       else field += c;
     } else if (c === '"') quoted = true;
-    else if (c === ",") {
+    else if (c === sep) {
       row.push(field);
       field = "";
     } else if (c === "\n" || c === "\r") {
@@ -29,13 +39,14 @@ export function parseCsv(text: string): string[][] {
     row.push(field);
     rows.push(row);
   }
-  return rows.filter((r) => r.some((f) => f.trim() !== ""));
+  return rows.filter((r) => r.some((f) => f.trim() !== "")).map((r) => r.map(unguard));
 }
 
 const esc = (v: unknown) => {
   const s = v === null || v === undefined ? "" : String(v);
   // Prefix formula-looking cells so spreadsheets don't execute them.
-  const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
+  // Phone numbers and plain numbers (+233 24 000 0000, -5) are safe as they are.
+  const safe = /^[=+\-@]/.test(s) && !/^[+-]?[\d\s().-]+$/.test(s) ? `'${s}` : s;
   return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 };
 

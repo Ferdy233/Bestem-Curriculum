@@ -15,6 +15,7 @@ import {
 } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useApi, useMut } from "../lib/hooks";
+import { useUnsaved } from "../lib/unsaved";
 import { Badge, Button, Card, cx, ErrorBox, Field, Loading, PageHeader, Select, Textarea } from "../components/ui";
 import { ReviewModal } from "./ReportsPage";
 
@@ -80,6 +81,12 @@ function ReportForm({ data: s }: { data: Data }) {
     [["report"], ["reports"], ["dashboard"], ["timetable"], ["class"], ["staff"]],
     () => setSaved(true),
   );
+  const dirty =
+    !readOnly &&
+    !saved &&
+    !save.isPending &&
+    (touchedAtt || summary !== (s.report?.summary ?? "") || challenges !== (s.report?.challenges ?? "") || nextSteps !== (s.report?.nextSteps ?? "") || (!!s.report && lessonId !== (s.lessonId ?? "")));
+  useUnsaved(dirty);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     save.mutate();
