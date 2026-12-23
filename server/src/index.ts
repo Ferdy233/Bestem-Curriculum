@@ -5,6 +5,6 @@ import { startReminderScheduler } from "./reminders.js";
 // and reminders run from the cron endpoint in app.ts.
 const port = Number(process.env.PORT ?? 4000);
 app.listen(port, () => {
-  console.log(`BeSTEM curriculum API on http://localhost:${port}`);
+  console.log(`BeSTEM Management System API on http://localhost:${port}`);
   startReminderScheduler();
 });

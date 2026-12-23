@@ -1,4 +1,4 @@
-# BeSTEM Curriculum Manager
+# BeSTEM Management System
 
 The staff system for BeSTEM Innovation Hub, used by admins and instructors.
 

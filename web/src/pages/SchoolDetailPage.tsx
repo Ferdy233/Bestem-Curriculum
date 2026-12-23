@@ -147,7 +147,7 @@ export default function SchoolDetailPage() {
             )}
           </section>
           <ClassList title="Classes this term" classes={current} />
-          {past.length > 0 && <ClassList title="Earlier classes" classes={past} />}
+          {past.length > 0 && <ClassList title="Classes in other terms" classes={past} />}
         </div>
       </div>
       {editing && <SchoolFormModal school={s} onClose={() => setEditing(false)} />}

@@ -5,6 +5,8 @@ import jwt from "jsonwebtoken";
 import { z, ZodError, type ZodTypeAny } from "zod";
 
 export const prisma = new PrismaClient();
+// Connect while the server starts, not on the first request. A failure shows up on that request instead.
+prisma.$connect().catch(() => {});
 
 const JWT_SECRET = process.env.JWT_SECRET ?? "";
 
