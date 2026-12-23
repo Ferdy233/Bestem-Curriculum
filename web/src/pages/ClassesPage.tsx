@@ -17,9 +17,8 @@ export default function ClassesPage() {
   const { isAdmin } = useAuth();
   const terms = useApi<Term[]>(["terms"], "/terms");
   const [params, setParams] = useSearchParams();
-  // Default to the current term; "all" shows every term.
-  const termParam = params.get("term");
-  const termId = termParam ?? terms.data?.find((t) => t.isCurrent)?.id ?? "all";
+  // Every term by default, so a class made for next term doesn't seem to vanish.
+  const termId = params.get("term") ?? "all";
   const schoolId = params.get("school") ?? "";
   const type = params.get("type") ?? "";
   const schools = useApi<School[]>(["schools"], "/schools");
@@ -27,10 +26,9 @@ export default function ClassesPage() {
   if (termId !== "all") qs.set("termId", termId);
   if (schoolId) qs.set("schoolId", schoolId);
   if (type) qs.set("type", type);
-  const { data, isLoading, error } = useApi<ClassSummary[]>(["classes", qs.toString()], terms.isLoading ? null : `/classes?${qs}`);
+  const { data, isLoading, error } = useApi<ClassSummary[]>(["classes", qs.toString()], `/classes?${qs}`);
   const setParam = (k: string, v: string) => {
     const p = new URLSearchParams(params);
-    p.set("term", termId);
     if (v) p.set(k, v);
     else p.delete(k);
     setParams(p, { replace: true });
@@ -75,10 +73,12 @@ export default function ClassesPage() {
           </>
         }
       />
-      {isLoading || terms.isLoading ? (
+      {isLoading ? (
         <Loading />
       ) : error ? (
         <ErrorBox error={error} />
+      ) : data!.length === 0 && qs.toString() ? (
+        <Empty title="No classes match these filters">Choose another term, school or type above.</Empty>
       ) : data!.length === 0 ? (
         <Empty title="No classes yet">{isAdmin ? "Create a class, then enrol students into it." : "Add each class you teach: pick the school, the curriculum level and the term."}</Empty>
       ) : (

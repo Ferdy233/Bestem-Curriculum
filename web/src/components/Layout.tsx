@@ -87,7 +87,7 @@ export function Layout({ children }: { children: ReactNode }) {
   const brand = (
     <div className="flex-1 bg-white px-5 pb-4 pt-5">
       <img src="/logo-full.webp" alt="BeSTEM Innovation Hub" className="h-14 w-auto object-contain" />
-      <div className="mt-2 text-xs font-medium text-brand-900">Curriculum Manager</div>
+      <div className="mt-2 text-xs font-medium text-brand-900">BeSTEM Management System</div>
     </div>
   );
 

@@ -119,7 +119,7 @@ export function PageHeader({ title, subtitle, actions }: { title: ReactNode; sub
   useEffect(() => {
     const el = heading.current;
     const text = typeof title === "string" ? title : (el?.firstElementChild?.firstChild?.textContent ?? el?.textContent);
-    document.title = text?.trim() ? `${text.trim()} · BeSTEM` : "BeSTEM Curriculum";
+    document.title = text?.trim() ? `${text.trim()} · BeSTEM` : "BeSTEM Management System";
   });
   return (
     <div className="mb-8 flex flex-wrap items-end justify-between gap-4">

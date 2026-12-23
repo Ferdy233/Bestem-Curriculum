@@ -121,7 +121,7 @@ export default function StaffDetailPage() {
           <ClassRows classes={current} empty="No classes in the current term." />
           {past.length > 0 && (
             <>
-              <h2 className="mb-2 mt-6 font-semibold text-slate-900">Earlier classes</h2>
+              <h2 className="mb-2 mt-6 font-semibold text-slate-900">Classes in other terms</h2>
               <ClassRows classes={past} empty="" />
             </>
           )}

@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
 import { BookOpen, CalendarDays, Eye, EyeOff, GraduationCap, Lock, Mail, TriangleAlert } from "lucide-react";
 import { ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -11,6 +11,8 @@ const highlights = [
 ];
 
 export default function LoginPage() {
+  // Wakes a sleeping server while the person types, so signing in doesn't wait for it.
+  useEffect(() => void fetch("/api/health").catch(() => {}), []);
   const { login } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -53,7 +55,7 @@ export default function LoginPage() {
         </div>
 
         <div className="relative max-w-md">
-          <h2 className="text-4xl font-bold leading-tight">Curriculum Manager</h2>
+          <h2 className="text-4xl font-bold leading-tight">BeSTEM Management System</h2>
           <p className="mt-3 text-brand-100">Everything your team needs to deliver great STEM classes.</p>
           <ul className="mt-10 space-y-4">
             {highlights.map(({ icon: Icon, text }) => (
