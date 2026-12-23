@@ -166,6 +166,8 @@ The repo deploys as one Vercel project: the web app is served as static files fr
 5. Open `/api/health`. It should answer `{"ok":true}`; otherwise it names what is missing.
 6. Everyone signs in again once. Then, as an admin, add each school's logo and map location (Schools, Edit).
 
+The server runs in Cape Town (`regions` in `vercel.json`), close to the database. Moving it away makes every page slower.
+
 Clock-in needs `https` and the `Permissions-Policy` header in `vercel.json` (`geolocation=(self)`). Late rules apply from the first clock-in, so nobody is marked absent for earlier days.
 
 ## Deploying elsewhere (a server with a disk)
