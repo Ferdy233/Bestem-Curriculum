@@ -18,12 +18,17 @@ import { schoolsRouter } from "./routes/schools.js";
 import { timetableRouter } from "./routes/timetable.js";
 import { reportsRouter } from "./routes/reports.js";
 import { eventsRouter } from "./routes/events.js";
+import { picturesRouter } from "./routes/pictures.js";
+import { communityRouter } from "./routes/community.js";
 import { filesRouter } from "./routes/files.js";
+import { staffAttendanceRouter } from "./routes/staffAttendance.js";
 import { runReminders } from "./reminders.js";
 
 const app = express();
 const origins = (process.env.CORS_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 
+// Behind one proxy (Vercel), so req.ip is the visitor, not the proxy.
+app.set("trust proxy", 1);
 app.use(helmet());
 app.use(cors({ origin: origins.length ? origins : true }));
 app.use(express.json({ limit: "1mb" }));
@@ -72,6 +77,9 @@ app.use("/api", timetableRouter);
 app.use("/api", reportsRouter);
 app.use("/api", eventsRouter);
 app.use("/api", filesRouter);
+app.use("/api", picturesRouter);
+app.use("/api", communityRouter);
+app.use("/api", staffAttendanceRouter);
 
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
 app.use(errorHandler);

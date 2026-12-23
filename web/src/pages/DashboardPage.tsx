@@ -1,10 +1,13 @@
-import { AlertTriangle, ArrowRight, BookOpen, CalendarClock, ClipboardCheck, FileText, GraduationCap, History, ListChecks, School } from "lucide-react";
+import { AlertTriangle, ArrowRight, Award, BarChart3, CalendarClock, CalendarHeart, ClipboardCheck, FileText, GraduationCap, Grid3x3, History, School, TrendingUp, UserCheck } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { classTypeLabel, classTypeTone, fmtDate, fmtDay, reportStatusLabel, reportStatusTone, resultsStatusLabel, resultsStatusTone, termLabel, timeRange, type ReportStatus, type ClassType, type ResultsStatus, type SessionStatus, type Term } from "../lib/api";
+import { LOCALE, classTypeLabel, classTypeTone, fmtDate, fmtDay, reportStatusLabel, reportStatusTone, resultsStatusLabel, resultsStatusTone, termLabel, timeRange, pct, score, type ReportStatus, type ClassType, type ResultsStatus, type SessionStatus, type Term } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useApi } from "../lib/hooks";
-import { Badge, Card, Empty, ErrorBox, Loading, PageHeader, Stat } from "../components/ui";
+import { ClockIn } from "../components/ClockIn";
+import { AttendanceChart, GradeChart, ReportsBar, SchoolMatrix, type DashboardMetrics } from "../components/Metrics";
+import { useEffect } from "react";
+import { Badge, Card, Empty, ErrorBox, Loading, Stat } from "../components/ui";
 
 type Dashboard = {
   currentTerm: Term | null;
@@ -47,6 +50,11 @@ type Dashboard = {
 export default function DashboardPage() {
   const { user, isAdmin } = useAuth();
   const { data, isLoading, error } = useApi<Dashboard>(["dashboard"], "/dashboard");
+  const metrics = useApi<DashboardMetrics>(["dashboard", "metrics"], "/dashboard/metrics");
+  const m = metrics.data;
+  useEffect(() => {
+    document.title = "Dashboard · BeSTEM";
+  }, []);
 
   if (isLoading) return <Loading />;
   if (error || !data) return <ErrorBox error={error} />;
@@ -85,32 +93,38 @@ export default function DashboardPage() {
 
   return (
     <>
-      <PageHeader
-        title={`${greeting()}, ${user!.name.split(" ")[0]}`}
-        subtitle={
-          t ? (
-            <>
-              Current term: <span className="font-medium text-slate-700">{termLabel(t)}</span> · {fmtDate(t.startDate)} – {fmtDate(t.endDate)}
-              {t.status === "CLOSED" && " · closed"}
-            </>
+      <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-brand-900 via-brand-700 via-60% to-brand-600 px-6 py-7 text-white shadow-lift sm:px-8">
+        <div className="pointer-events-none absolute -right-16 -top-24 h-72 w-72 rounded-full bg-brand-400/50 blur-3xl" />
+        <div className="relative flex flex-wrap items-end justify-between gap-6">
+          <div>
+            <h1 className="text-2xl font-semibold sm:text-3xl">
+              {greeting()}, {user!.name.split(" ")[0]}
+            </h1>
+            <p className="mt-2 text-sm text-brand-100">
+              {data.todaySessions.length === 0 ? "No sessions today" : `${data.todaySessions.length} session${data.todaySessions.length === 1 ? "" : "s"} today`}
+              {" · "}
+              {data.counts.classes} current class{data.counts.classes === 1 ? "" : "es"} · {data.counts.lessons} lessons in the curriculum
+            </p>
+          </div>
+          {t ? (
+            <TermProgress term={t} today={data.today} />
           ) : isAdmin ? (
-            <>
-              No current term set.{" "}
-              <Link to="/terms" className="font-medium text-brand-700 hover:underline">
-                Set one up
-              </Link>
-              .
-            </>
+            <Link to="/terms" className="rounded-lg bg-white px-4 py-2 text-sm font-medium text-brand-800 hover:bg-brand-50">
+              Set the current term
+            </Link>
           ) : (
-            "No current term set."
-          )
-        }
-      />
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Stat highlight label={isAdmin ? "Current classes" : "My current classes"} value={data.counts.classes} icon={<School />} hint={`${data.todaySessions.length} session${data.todaySessions.length === 1 ? "" : "s"} today`} />
-        <Stat label={isAdmin ? "Active students" : "My students"} value={data.counts.students} icon={<GraduationCap />} />
-        <Stat label="Programs" value={data.counts.programs} icon={<BookOpen />} />
-        <Stat label="Lessons" value={data.counts.lessons} icon={<ListChecks />} />
+            <p className="text-sm text-brand-100">No current term set.</p>
+          )}
+        </div>
+      </section>
+
+      {!isAdmin && <ClockIn />}
+
+      <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <Stat label={isAdmin ? "Active students" : "My students"} value={data.counts.students} icon={<GraduationCap />} hint={m ? `In ${m.schools.length} school${m.schools.length === 1 ? "" : "s"} this term` : " "} />
+        <Stat label="Attendance" value={m ? pct(m.attendance) : "…"} icon={<UserCheck />} hint="Present or late, this term" />
+        <Stat label="Average score" value={m ? score(m.averageScore) : "…"} icon={<Award />} hint="Published results, this term" />
+        <Stat label="Sessions held" value={m ? m.sessions.held : "…"} icon={<CalendarClock />} hint={m ? `of ${m.sessions.planned} planned this term` : " "} />
       </div>
 
       {alerts.length > 0 && (
@@ -129,8 +143,48 @@ export default function DashboardPage() {
         </div>
       )}
 
+      <ErrorBox error={metrics.error} />
+      {m && (
+        <>
+          <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[3fr_2fr]">
+            <Panel icon={<TrendingUp />} title="Attendance by week">
+              <div className="px-5 pb-5 pt-8">
+                {m.weekly.length ? <AttendanceChart data={m.weekly} /> : <p className="text-sm text-slate-500">Weeks appear here once registers are taken.</p>}
+              </div>
+            </Panel>
+            <Panel
+              icon={<BarChart3 />}
+              title="Grades this term"
+              action={
+                isAdmin && (
+                  <Link to="/results" className="text-sm font-medium text-brand-700 hover:underline">
+                    {m.results.published} of {m.results.published + m.results.submitted + m.results.draft} classes published
+                  </Link>
+                )
+              }
+            >
+              <div className="p-5">
+                {m.grades.some((g) => g.count) ? <GradeChart data={m.grades} /> : <p className="text-sm text-slate-500">Grades appear here once results are published.</p>}
+              </div>
+            </Panel>
+          </div>
+
+          {m.schools.length > 0 && (
+            <Panel className="mt-6" icon={<Grid3x3 />} title={isAdmin ? "Schools at a glance" : "My schools at a glance"}>
+              <SchoolMatrix schools={m.schools} />
+            </Panel>
+          )}
+
+          <Panel className="mt-6" icon={<FileText />} title="Session reports this term">
+            <div className="p-5">
+              <ReportsBar reports={m.reports} />
+            </div>
+          </Panel>
+        </>
+      )}
+
+      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
       <Panel
-        className="mt-6"
         icon={<CalendarClock />}
         title={`Today · ${fmtDay(data.today + "T00:00:00Z", { weekday: "long", day: "numeric", month: "long" })}`}
         action={
@@ -140,13 +194,13 @@ export default function DashboardPage() {
         }
       >
         {data.todaySessions.length === 0 ? (
-          <p className="px-5 py-6 text-sm text-slate-500">No sessions today. Enjoy the quiet.</p>
+          <p className="px-5 py-6 text-sm text-slate-500">No sessions today.</p>
         ) : (
           <div className="divide-y divide-slate-100">
             {data.todaySessions.map((s) => (
-              <div key={s.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm">
+              <div key={s.id} className="flex items-center justify-between gap-3 px-5 py-3 text-sm max-sm:flex-wrap">
                 <div className={`flex min-w-0 items-center gap-4 ${s.status === "CANCELLED" ? "opacity-60" : ""}`}>
-                  <span className="w-28 shrink-0 font-medium tabular-nums text-slate-900">{timeRange(s) || "Time not set"}</span>
+                  <span className="w-24 shrink-0 font-medium tabular-nums text-slate-900">{timeRange(s) || "Time not set"}</span>
                   <span className="min-w-0">
                     <Link to={`/classes/${s.class.id}`} className="font-medium text-slate-900 hover:text-brand-700">
                       {s.class.name}
@@ -172,6 +226,32 @@ export default function DashboardPage() {
           </div>
         )}
       </Panel>
+      <Panel
+        icon={<CalendarHeart />}
+        title="Coming up"
+        action={
+          <Link to="/events" className="text-sm font-medium text-brand-700 hover:underline">
+            All events
+          </Link>
+        }
+      >
+        {m?.events.length ? (
+          <div className="divide-y divide-slate-100">
+            {m.events.map((e) => (
+              <Link key={e.id} to="/events" className="flex items-center gap-4 px-5 py-3 transition hover:bg-slate-50">
+                <DateChip iso={e.date} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium text-slate-900">{e.title}</span>
+                  <span className="block truncate text-sm text-slate-500">{[e.startTime, e.location].filter(Boolean).join(" · ")}</span>
+                </span>
+              </Link>
+            ))}
+          </div>
+        ) : (
+          <p className="px-5 py-6 text-sm text-slate-500">{m ? "No events coming up." : "Loading…"}</p>
+        )}
+      </Panel>
+      </div>
 
       {isAdmin && data.pendingApproval.length > 0 && (
         <Panel className="mt-6 border-amber-200" icon={<ClipboardCheck />} title="Results waiting for your approval" tone="amber">
@@ -197,7 +277,7 @@ export default function DashboardPage() {
           title={isAdmin ? "Current classes" : "My current classes"}
           action={
             <Link to="/classes" className="text-sm font-medium text-brand-700 hover:underline">
-              View all
+              View all {data.termClasses.length}
             </Link>
           }
         >
@@ -211,7 +291,7 @@ export default function DashboardPage() {
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
-              {data.termClasses.map((c) => (
+              {data.termClasses.slice(0, 6).map((c) => (
                 <Link key={c.id} to={`/classes/${c.id}`} className="block px-5 py-3.5 transition hover:bg-slate-50">
                   <div className="flex items-start justify-between gap-2">
                     <span className="font-medium text-slate-900">{c.name}</span>
@@ -259,6 +339,32 @@ export default function DashboardPage() {
   );
 }
 
+function TermProgress({ term, today }: { term: Term; today: string }) {
+  const day = 86400000;
+  const start = Date.parse(term.startDate);
+  const end = Date.parse(term.endDate);
+  const now = Date.parse(today);
+  const weeks = Math.max(1, Math.ceil((end - start + day) / (7 * day)));
+  const week = Math.min(weeks, Math.max(1, Math.floor((now - start) / (7 * day)) + 1));
+  const status = term.status === "CLOSED" ? "Closed" : now < start ? `Starts ${fmtDate(term.startDate)}` : now > end ? `Ended ${fmtDate(term.endDate)}` : `Week ${week} of ${weeks}`;
+  const done = Math.min(1, Math.max(0, (now - start) / Math.max(day, end - start)));
+  return (
+    <div className="w-full sm:w-72">
+      <div className="flex justify-between gap-3 text-sm">
+        <span className="font-medium">{termLabel(term)}</span>
+        <span className="text-brand-100">{status}</span>
+      </div>
+      <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/20" aria-hidden>
+        <div className="h-full rounded-full bg-white" style={{ width: `${done * 100}%` }} />
+      </div>
+      <div className="mt-1.5 flex justify-between text-xs text-brand-100">
+        <span>{fmtDate(term.startDate)}</span>
+        <span>{fmtDate(term.endDate)}</span>
+      </div>
+    </div>
+  );
+}
+
 function greeting() {
   const h = new Date().getHours();
   return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
@@ -297,8 +403,8 @@ function DateChip({ iso }: { iso: string }) {
   const d = new Date(iso);
   return (
     <span className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-lg bg-slate-100 leading-none text-slate-700">
-      <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{d.toLocaleDateString(undefined, { month: "short", timeZone: "UTC" })}</span>
-      <span className="mt-0.5 text-base font-semibold tabular-nums">{d.toLocaleDateString(undefined, { day: "numeric", timeZone: "UTC" })}</span>
+      <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{d.toLocaleDateString(LOCALE, { month: "short", timeZone: "UTC" })}</span>
+      <span className="mt-0.5 text-base font-semibold tabular-nums">{d.toLocaleDateString(LOCALE, { day: "numeric", timeZone: "UTC" })}</span>
     </span>
   );
 }

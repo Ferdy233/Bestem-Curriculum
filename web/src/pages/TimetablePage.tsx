@@ -1,7 +1,7 @@
 import { Bell, CalendarPlus, ChevronLeft, ChevronRight, Clock, FileText, MapPin, Pencil, Plus, User } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import {
+import { LOCALE,
   ApiError,
   api,
   DAYS,
@@ -117,7 +117,7 @@ function WeekView({ params, set }: { params: URLSearchParams; set: (k: string, v
           <ChevronRight className="h-4 w-4" />
         </Button>
         <span className="ml-1 font-medium text-slate-800">
-          {days[0].toLocaleDateString(undefined, { day: "numeric", month: "short" })} – {days[6].toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
+          {days[0].toLocaleDateString(LOCALE, { day: "numeric", month: "short" })} – {days[6].toLocaleDateString(LOCALE, { day: "numeric", month: "short", year: "numeric" })}
         </span>
         <div className="ml-auto flex flex-wrap gap-2">
           {isAdmin && <Filters params={params} set={set} />}
@@ -239,7 +239,7 @@ function SessionModal({ session: s, onClose }: { session: CalendarSession; onClo
         </div>
 
         <ErrorBox error={clash ? null : update.error ?? remove.error ?? remind.error} />
-        {remind.data && <p className="text-sm text-emerald-700">Reminder {remind.data.result === "SENT" ? "sent" : "logged (email not configured)"}.</p>}
+        {remind.data && <p className={`text-sm ${remind.data.result === "SENT" ? "text-emerald-700" : "text-red-700"}`}>{remind.data.result === "SENT" ? "Reminder sent." : remind.data.result === "LOGGED" ? "Not sent: email isn't set up yet." : "Not sent: the email failed."}</p>}
 
         {mode === "move" && (
           <div className="space-y-3 rounded-md border border-slate-200 p-3">

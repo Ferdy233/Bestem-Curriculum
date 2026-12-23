@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { h, HttpError, parse, prisma, requireAdmin, zId } from "../lib.js";
+import { h, HttpError, parse, prisma, requireAdmin, zId, zName, zShort } from "../lib.js";
 import { mailConfigured, sendMail } from "../mailer.js";
 import { TZ } from "../time.js";
 
@@ -29,14 +29,18 @@ settingsRouter.patch(
   h(async (req, res) => {
     const d = parse(
       z.object({
-        schoolName: z.string().trim().min(1).optional(),
-        schoolAddress: z.string().optional(),
+        schoolName: zName.optional(),
+        schoolAddress: zShort.optional(),
         showPositions: z.boolean().optional(),
         reportFootnote: z.string().max(1000).optional(),
         remindersEnabled: z.boolean().optional(),
         dailyDigestTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "use HH:MM").optional(),
         reminderMinutesBefore: z.coerce.number().int().min(0).max(1440).optional(),
         reportReminders: z.boolean().optional(),
+        workStart: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "use HH:MM").optional(),
+        lateInviteMinutes: z.coerce.number().int().min(1).max(600).optional(),
+        lateInviteCount: z.coerce.number().int().min(1).max(31).optional(),
+        missedWarnCount: z.coerce.number().int().min(1).max(100).optional(),
       }),
       req.body,
     );
@@ -53,7 +57,7 @@ settingsRouter.put(
     const { categories } = parse(
       z.object({
         categories: z
-          .array(z.object({ id: zId.optional(), name: z.string().trim().min(1), weight: z.coerce.number().min(0).max(100) }))
+          .array(z.object({ id: zId.optional(), name: zName, weight: z.coerce.number().min(0).max(100) }))
           .min(1, "Keep at least one category"),
       }),
       req.body,

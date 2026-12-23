@@ -1,9 +1,11 @@
-import { AlertTriangle, Check, Download, FileText, Lock, Send, ShieldCheck, Undo2 } from "lucide-react";
+import { AlertTriangle, Check, Download, FileText, Send, ShieldCheck, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ApiError, api, fmtDate, fullName, ordinal, pct, resultsStatusLabel, resultsStatusTone, score, type ClassDetail, type ClassResults } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { downloadCsv } from "../lib/csv";
 import { useApi, useMut } from "../lib/hooks";
+import { useUnsaved } from "../lib/unsaved";
+import { LockNote } from "./LockNote";
 import { Badge, Button, Card, Empty, ErrorBox, Input, Loading, Modal } from "./ui";
 
 export function ResultsTab({ cls }: { cls: ClassDetail }) {
@@ -18,7 +20,15 @@ export function ResultsTab({ cls }: { cls: ClassDetail }) {
     keys,
     () => setConfirm(null),
   );
-  const run = (a: "submit" | "publish" | "return", allowMissing = false) =>
+  const run = async (a: "submit" | "publish" | "return", allowMissing = false) => {
+    // Remarks still being typed belong to these results: save them first, and stop if that fails.
+    if (dirty && !data?.lockReason) {
+      try {
+        await saveRemarks.mutateAsync();
+      } catch {
+        return; // shown under the table
+      }
+    }
     action.mutate(
       { action: a, allowMissing },
       {
@@ -27,6 +37,7 @@ export function ResultsTab({ cls }: { cls: ClassDetail }) {
         },
       },
     );
+  };
 
   // Remarks are edited locally then saved together.
   const [remarks, setRemarks] = useState<Record<string, { instructorRemark: string; adminRemark: string }>>({});
@@ -44,15 +55,18 @@ export function ResultsTab({ cls }: { cls: ClassDetail }) {
     () => setSavedRemarks(true),
   );
 
+  const dirty = !!data?.rows.some(
+    (r) =>
+      remarks[r.student.id] && (remarks[r.student.id].instructorRemark !== r.instructorRemark || remarks[r.student.id].adminRemark !== r.adminRemark),
+  );
+  useUnsaved(dirty && !data?.lockReason);
+
   if (isLoading) return <Loading />;
   if (error || !data) return <ErrorBox error={error} />;
 
   const status = data.classInfo.resultsStatus;
   const locked = !!data.lockReason;
   const termClosed = data.classInfo.term?.status === "CLOSED";
-  const dirty = data.rows.some(
-    (r) => (remarks[r.student.id]?.instructorRemark ?? "") !== r.instructorRemark || (remarks[r.student.id]?.adminRemark ?? "") !== r.adminRemark,
-  );
   const setRemark = (id: string, k: "instructorRemark" | "adminRemark", v: string) => {
     setSavedRemarks(false);
     setRemarks((r) => ({ ...r, [id]: { ...r[id], [k]: v } }));
@@ -77,7 +91,7 @@ export function ResultsTab({ cls }: { cls: ClassDetail }) {
         fullName(r.student),
         ...r.categories.map((c) => c.score),
         r.finalScore,
-        r.grade,
+        r.incomplete ? "Incomplete" : r.grade,
         r.position ? `${r.position} of ${r.classSize}` : "",
         r.attendanceRate === null ? "" : Math.round(r.attendanceRate * 100) + "%",
         r.instructorRemark,
@@ -116,7 +130,7 @@ export function ResultsTab({ cls }: { cls: ClassDetail }) {
               <ShieldCheck className="h-3.5 w-3.5" /> Approve & publish
             </Button>
           )}
-          {isAdmin && status !== "DRAFT" && !termClosed && (
+          {isAdmin && status === "SUBMITTED" && !termClosed && (
             <Button variant="secondary" size="sm" loading={action.isPending && action.variables?.action === "return"} onClick={() => run("return")}>
               <Undo2 className="h-3.5 w-3.5" /> Return to draft
             </Button>
@@ -125,9 +139,7 @@ export function ResultsTab({ cls }: { cls: ClassDetail }) {
       </Card>
       {!(action.error instanceof ApiError && action.error.code === "MISSING_GRADES") && <ErrorBox error={action.error} />}
       {data.lockReason && (
-        <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-          <Lock className="mt-0.5 h-4 w-4 shrink-0" /> {data.lockReason}
-        </div>
+        <LockNote cls={cls} reason={data.lockReason} />
       )}
       {data.uncountedAssessments > 0 && (
         <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
@@ -179,7 +191,9 @@ export function ResultsTab({ cls }: { cls: ClassDetail }) {
                   ))}
                   <td className="px-3 py-2 text-right font-semibold tabular-nums text-slate-900">{score(r.finalScore)}</td>
                   <td className="px-3 py-2">
-                    {r.grade ? (
+                    {r.incomplete ? (
+                      <Badge tone="amber">Incomplete</Badge>
+                    ) : r.grade ? (
                       <span title={r.gradeRemark ?? ""} className="font-semibold">
                         {r.grade}
                       </span>
@@ -238,6 +252,7 @@ export function ResultsTab({ cls }: { cls: ClassDetail }) {
           <li>A category score is the average percentage across that category's assessments.</li>
           <li>The final score is the weighted average of category scores, using the weights in Grading & settings. Only categories this class used are counted.</li>
           <li>Ungraded assessments are left out and flagged; submitting or publishing asks you to confirm first.</li>
+          <li>A student with nothing recorded in a whole category, such as a missed exam, is Incomplete: no final score, grade or position until it is marked. Enter 0 if a missed exam should count as zero.</li>
           <li>Students with equal final scores share a position. Attendance counts Present and Late as attended.</li>
           <li>Once published, the figures are frozen, so later changes to grades or settings don't alter them.</li>
         </ul>

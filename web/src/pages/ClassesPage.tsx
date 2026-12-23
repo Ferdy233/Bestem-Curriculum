@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, classTypeLabel, classTypeTone, DAYS_SHORT, fmtDate, resultsStatusLabel, resultsStatusTone, termLabel, toDateInput, type ClassSummary, type ClassType, type School, type Term } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useApi, useMut } from "../lib/hooks";
+import { SchoolLogo } from "../components/SchoolLogo";
 import { SchoolFormModal } from "./SchoolsPage";
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Loading, Modal, PageHeader, Select } from "../components/ui";
 
@@ -85,8 +86,9 @@ export default function ClassesPage() {
           {data!.map((c) => (
             <Link key={c.id} to={`/classes/${c.id}`}>
               <Card className="h-full p-5 transition-shadow hover:shadow-md">
-                <div className="flex items-start justify-between gap-2">
-                  <h2 className="font-semibold text-slate-900">{c.name}</h2>
+                <div className="flex items-center gap-3">
+                  <SchoolLogo id={c.school?.id} className="h-11 w-11" />
+                  <h2 className="min-w-0 flex-1 font-semibold text-slate-900">{c.name}</h2>
                   {isRunning(c) ? <Badge tone="green">Running</Badge> : new Date(c.startDate) > new Date() ? <Badge tone="amber">Upcoming</Badge> : <Badge>Ended</Badge>}
                 </div>
                 <p className="mt-1 text-sm text-slate-500">

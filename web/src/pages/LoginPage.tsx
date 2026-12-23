@@ -1,7 +1,8 @@
 import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { BookOpen, CalendarDays, Eye, EyeOff, GraduationCap, Lock, Mail, TriangleAlert } from "lucide-react";
+import { ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { Button, ErrorBox, Field, Input } from "../components/ui";
+import { Button, ErrorBox, Field, Input, Textarea } from "../components/ui";
 
 const highlights = [
   { icon: BookOpen, text: "Plan programs and lessons in one place" },
@@ -16,6 +17,8 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [appeal, setAppeal] = useState("");
+  const canAppeal = error instanceof ApiError && error.code === "BLOCKED_CAN_APPEAL";
   const [busy, setBusy] = useState(false);
 
   const submit = async (e: FormEvent) => {
@@ -23,10 +26,11 @@ export default function LoginPage() {
     setBusy(true);
     setError(null);
     try {
-      await login(email.trim(), password);
+      await login(email.trim(), password, canAppeal ? appeal : undefined);
     } catch (err) {
       setError(err);
-      setPassword("");
+      // Kept for a blocked account, so the appeal can be sent with it.
+      if (!(err instanceof ApiError && err.code === "BLOCKED_CAN_APPEAL")) setPassword("");
     } finally {
       setBusy(false);
     }
@@ -37,13 +41,13 @@ export default function LoginPage() {
   return (
     <div className="flex min-h-screen bg-slate-50">
       {/* Brand panel (large screens) */}
-      <aside className="relative hidden w-1/2 flex-col justify-between overflow-hidden bg-gradient-to-br from-brand-600 via-brand-700 to-brand-900 p-12 text-white lg:flex">
-        <div className="pointer-events-none absolute -right-24 -top-24 h-96 w-96 rounded-full bg-white/10 blur-2xl" />
+      <aside className="relative hidden w-1/2 flex-col justify-between overflow-hidden bg-gradient-to-br from-brand-600 via-brand-700 to-brand-950 p-12 text-white lg:flex">
+        <div className="pointer-events-none absolute -right-24 -top-24 h-96 w-96 rounded-full bg-brand-400/50 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-32 -left-16 h-96 w-96 rounded-full bg-brand-500/30 blur-3xl" />
 
         <div className="relative flex items-center gap-3">
           <div className="rounded-xl bg-white p-2.5 shadow-lg">
-            <img src="/logo-mark.png" alt="" className="h-8 w-8 object-contain" />
+            <img src="/logo-mark.webp" alt="" className="h-8 w-8 object-contain" />
           </div>
           <span className="text-lg font-semibold tracking-tight">BeSTEM</span>
         </div>
@@ -70,7 +74,7 @@ export default function LoginPage() {
       <main className="flex flex-1 items-center justify-center bg-gradient-to-br from-brand-50 via-white to-white p-6 lg:bg-none">
         <div className="w-full max-w-sm">
           <div className="mb-8 text-center lg:text-left">
-            <img src="/logo-full.png" alt="BeSTEM Innovation Hub" className="mx-auto mb-6 h-12 w-auto object-contain lg:hidden" />
+            <img src="/logo-full.webp" alt="BeSTEM Innovation Hub" className="mx-auto mb-6 h-20 w-auto object-contain lg:mx-0" />
             <h1 className="text-2xl font-bold text-slate-900">Welcome back</h1>
             <p className="mt-1 text-sm text-slate-500">Sign in with your staff account to continue.</p>
           </div>
@@ -134,8 +138,14 @@ export default function LoginPage() {
               )}
             </Field>
 
+            {canAppeal && (
+              <Field label="Appeal" hint="You can appeal once. Explain what happened, and an administrator will decide.">
+                <Textarea required rows={4} maxLength={5000} value={appeal} onChange={(e) => setAppeal(e.target.value)} />
+              </Field>
+            )}
+
             <Button type="submit" className="w-full py-2.5" loading={busy}>
-              {busy ? "Signing in…" : "Sign in"}
+              {canAppeal ? "Send appeal" : busy ? "Signing in…" : "Sign in"}
             </Button>
           </form>
 

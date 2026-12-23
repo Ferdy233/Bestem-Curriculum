@@ -1,21 +1,21 @@
 import { Router } from "express";
 import { z } from "zod";
-import { classesOf, h, HttpError, isAdmin, parse, prisma, requireAdmin, zOptDate } from "../lib.js";
+import { classesOf, h, HttpError, isAdmin, parse, prisma, requireAdmin, zEmail, zLong, zName, zOptDate, zShort, enrollableBy } from "../lib.js";
 
 export const studentsRouter = Router();
 
 const studentInput = z.object({
   admissionNo: z.string().trim().max(40).optional(),
-  firstName: z.string().trim().min(1),
-  lastName: z.string().trim().min(1),
+  firstName: zName,
+  lastName: zName,
   gender: z.enum(["FEMALE", "MALE", "UNSPECIFIED"]).default("UNSPECIFIED"),
   status: z.enum(["ACTIVE", "INACTIVE", "GRADUATED"]).default("ACTIVE"),
   dateOfBirth: zOptDate,
-  school: z.string().default(""),
-  guardianName: z.string().default(""),
-  guardianPhone: z.string().default(""),
-  guardianEmail: z.string().trim().email().or(z.literal("")).default(""),
-  notes: z.string().default(""),
+  school: zShort.default(""),
+  guardianName: zShort.default(""),
+  guardianPhone: zShort.default(""),
+  guardianEmail: zEmail.or(z.literal("")).default(""),
+  notes: zLong.default(""),
 });
 
 /** Next free admission number for this year: BST-2026-0001, BST-2026-0002, ... */
@@ -57,7 +57,7 @@ studentsRouter.get(
   }),
 );
 
-/** Minimal search across all active students, for enrolling into a class. Open to all staff. */
+/** Minimal search for enrolling into a class. Instructors only find students they are allowed to enrol. */
 studentsRouter.get(
   "/students/lookup",
   h(async (req, res) => {
@@ -66,6 +66,7 @@ studentsRouter.get(
       await prisma.student.findMany({
         where: {
           status: "ACTIVE",
+          AND: [await enrollableBy(req)],
           ...(q
             ? {
                 OR: [
@@ -185,10 +186,11 @@ studentsRouter.post(
 
     const numbers = await nextAdmissionNos(valid.filter((v) => !v.admissionNo).length);
     let k = 0;
-    const created = await prisma.$transaction(
-      valid.map((v) => prisma.student.create({ data: { ...v, admissionNo: v.admissionNo || numbers[k++] } })),
-    );
-    res.status(201).json({ created: created.length });
+    // One write for the whole file: hundreds of single inserts ran past the hosting time limit.
+    const [created] = await prisma.$transaction([
+      prisma.student.createMany({ data: valid.map((v) => ({ ...v, admissionNo: v.admissionNo || numbers[k++] })) }),
+    ]);
+    res.status(201).json({ created: created.count });
   }),
 );
 

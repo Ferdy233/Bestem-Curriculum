@@ -1,7 +1,9 @@
 import { Printer } from "lucide-react";
+import { useEffect } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { fmtDate, fullName, ordinal, pct, score, termLabel, type ClassResults, type ResultRow, type Settings } from "../lib/api";
 import { useApi } from "../lib/hooks";
+import { SchoolLogo } from "../components/SchoolLogo";
 import { Button, ErrorBox, Loading } from "../components/ui";
 
 /** Printable report cards: one A4 page per student. ?student=<id> prints just one. */
@@ -11,6 +13,12 @@ export default function ReportCardsPage() {
   const only = params.get("student");
   const results = useApi<ClassResults>(["results", classId], `/classes/${classId}/results`);
   const settings = useApi<Settings>(["settings"], "/settings");
+
+  const className = results.data?.classInfo.name;
+  // Also the suggested file name when saving as PDF.
+  useEffect(() => {
+    if (className) document.title = `${className} report cards`;
+  }, [className]);
 
   if (results.isLoading || settings.isLoading) return <Loading />;
   if (results.error || settings.error || !results.data || !settings.data) return <ErrorBox error={results.error ?? settings.error} />;
@@ -51,15 +59,16 @@ function ReportCard({ row, r, s, draft }: { row: ResultRow; r: ClassResults; s: 
         </div>
       )}
       <header className="flex items-center gap-4 border-b-2 border-brand-500 pb-3">
-        <img src="/logo-mark.png" alt="" className="h-14 w-14 object-contain" />
+        {info.school && <SchoolLogo id={info.school.id} className="h-20 w-20" />}
         <div className="flex-1">
-          <h1 className="text-xl font-bold">{s.settings.schoolName}</h1>
-          <p className="text-slate-600">{s.settings.schoolAddress}</p>
+          <h1 className="text-xl font-bold">{info.school?.name ?? s.settings.schoolName}</h1>
+          <p className="text-slate-600">{info.school ? `Programme delivered by ${s.settings.schoolName}` : s.settings.schoolAddress}</p>
         </div>
         <div className="text-right">
           <div className="text-lg font-semibold text-brand-700">Student Report</div>
           <div className="text-slate-600">{termLabel(info.term)}</div>
         </div>
+        <img src="/logo-mark.webp" alt="" className="h-14 w-14 object-contain" />
       </header>
 
       <div className="mt-4 grid grid-cols-2 gap-x-8 gap-y-1">
@@ -117,8 +126,17 @@ function ReportCard({ row, r, s, draft }: { row: ResultRow; r: ClassResults; s: 
         </div>
         <div className="flex min-w-[9rem] flex-col items-center justify-center rounded-lg border-2 border-brand-500 px-6 py-3 text-center">
           <div className="text-xs uppercase tracking-wide text-slate-500">Grade</div>
-          <div className="text-4xl font-bold text-brand-700">{row.grade ?? "—"}</div>
-          <div className="text-slate-600">{row.gradeRemark}</div>
+          {row.incomplete ? (
+            <>
+              <div className="text-xl font-bold text-slate-700">Incomplete</div>
+              <div className="max-w-[9rem] text-xs text-slate-600">Some assessments have not been marked yet</div>
+            </>
+          ) : (
+            <>
+              <div className="text-4xl font-bold text-brand-700">{row.grade ?? "—"}</div>
+              <div className="text-slate-600">{row.gradeRemark}</div>
+            </>
+          )}
           {s.settings.showPositions && row.position && (
             <div className="mt-1 text-xs text-slate-500">
               Position {ordinal(row.position)} of {row.classSize}

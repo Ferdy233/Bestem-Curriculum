@@ -16,13 +16,16 @@ const BASE = import.meta.env.VITE_API_URL ?? "/api";
 
 export async function api<T = unknown>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   const token = tokenStore.get();
+  const method = opts.method ?? (opts.body ? "POST" : "GET");
   const res = await fetch(BASE + path, {
-    method: opts.method ?? (opts.body ? "POST" : "GET"),
+    method,
     headers: {
       ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+  }).catch(() => {
+    throw new ApiError(0, method === "GET" ? "No internet connection. Please check it and try again." : "No internet connection. Your change was not saved. Please try again.");
   });
   if (res.status === 401 && token) {
     tokenStore.clear();
@@ -229,6 +232,10 @@ export type Settings = {
     remindersEnabled: boolean;
     dailyDigestTime: string;
     reminderMinutesBefore: number;
+    workStart: string;
+    lateInviteMinutes: number;
+    lateInviteCount: number;
+    missedWarnCount: number;
     reportReminders: boolean;
   };
   categories: Category[];
@@ -243,6 +250,8 @@ export type ResultRow = {
   assessments: { id: string; title: string; category: string | null; module: string | null; score: number | null; maxScore: number; percent: number | null; comment: string }[];
   categories: { id: string; name: string; weight: number; score: number | null }[];
   missing: number;
+  /** Nothing recorded in a whole category, so there is no final score yet. */
+  incomplete: boolean;
   finalScore: number | null;
   grade: string | null;
   gradeRemark: string | null;
@@ -261,6 +270,7 @@ export type ClassResults = {
     publishedAt: string | null;
     term: Term | null;
     level: { id: string; name: string; program: { id: string; name: string } };
+    school: { id: string; name: string } | null;
     instructor: { id: string; name: string } | null;
   };
   groups: { id: string; name: string; weight: number }[];
@@ -282,6 +292,9 @@ export type School = {
   contactEmail: string;
   notes: string;
   active: boolean;
+  logo?: string | null;
+  lat?: number | null;
+  lng?: number | null;
   classCount?: number;
   currentClasses?: number;
   currentStudents?: number;
@@ -361,8 +374,10 @@ export const reportStatusTone = { SUBMITTED: "amber", APPROVED: "green", CHANGES
 export const timeRange = (s: { startTime: string | null; endTime: string | null }) =>
   s.startTime ? `${s.startTime}${s.endTime ? `–${s.endTime}` : ""}` : "";
 /** Session dates are calendar dates stored as UTC midnight: format them in UTC so they never shift a day. */
+/** Day before month on every device, whatever its own settings. */
+export const LOCALE = "en-GB";
 export const fmtDay = (d: string, opts: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric", month: "short" }) =>
-  new Date(d).toLocaleDateString(undefined, { ...opts, timeZone: "UTC" });
+  new Date(d).toLocaleDateString(LOCALE, { ...opts, timeZone: "UTC" });
 /** Local "YYYY-MM-DD" for a Date. */
 export const ymdLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
@@ -370,7 +385,7 @@ export const ymdLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() +
 
 export const fullName = (s: { firstName: string; lastName: string }) => `${s.firstName} ${s.lastName}`;
 export const fmtDate = (d: string | null | undefined) =>
-  d ? new Date(d).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—";
+  d ? new Date(d).toLocaleDateString(LOCALE, { day: "numeric", month: "short", year: "numeric" }) : "—";
 export const toDateInput = (d: string | null | undefined) => (d ? new Date(d).toISOString().slice(0, 10) : "");
 export const pct = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${Math.round(v * 100)}%`);
 /** Formats a 0–100 score. */
@@ -397,7 +412,47 @@ export type EventItem = {
   schools: { id: string; name: string; contactName: string; contactEmail: string }[];
   instructors: { id: string; name: string; email: string; active: boolean }[];
   createdBy: { id: string; name: string } | null;
+  /** In order; the first one is the cover. */
+  pictures: Pic[];
 };
+
+export type Pic = { id: string; uploadedById: string };
+export type Person = { id: string; name: string; role: Role };
+export type PostComment = { id: string; body: string; editedBy?: string | null; createdAt: string; author: Person };
+export type Post = { id: string; body: string; editedBy?: string | null; createdAt: string; author: Person; pictures: Pic[]; comments: PostComment[]; seen?: number; seenNames?: string[] };
+export type ChatPerson = Person & { last: { body: string; mine: boolean; createdAt: string } | null; unread: number };
+export type ChatMessage = { id: string; fromId: string; toId: string; body: string; createdAt: string };
+export type FlagTarget = "POST" | "COMMENT" | "MESSAGE";
+export type Flag = {
+  id: string;
+  target: FlagTarget;
+  text: string;
+  authorId: string;
+  authorName: string;
+  reporterName: string;
+  reason: string;
+  open: boolean;
+  outcome: string;
+  createdAt: string;
+};
+export type SanctionKind = "WARNING" | "OFFICE" | "PAUSE" | "BLOCK";
+export type Sanction = {
+  id: string;
+  kind: SanctionKind;
+  reason: string;
+  /** null: no end date */
+  until: string | null;
+  lifted: boolean;
+  givenBy: string;
+  appeal: string;
+  verdict: string;
+  verdictBy: string;
+  createdAt: string;
+  user?: Person;
+};
+export type CommunityMe = { unread: number; waiting: number; sanctions: Sanction[] };
+
+export const fmtWhen = (iso: string) => new Date(iso).toLocaleString(LOCALE, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 export type ReminderOutcome = { name: string; to?: string; status: string };
 export type ReminderResult = { sent: ReminderOutcome[]; skipped: ReminderOutcome[] };
 
@@ -428,7 +483,9 @@ export async function uploadLessonFiles(lessonId: string, files: File[], storage
   }
   // Direct to Vercel Blob: the API checks the file and signs a one-file upload link, then records the result.
   // This skips the API's request size limit, so large files work.
-  const { uploadPresigned } = await import("@vercel/blob/client");
+  const { uploadPresigned } = await import("@vercel/blob/client").catch(() => {
+    throw new ApiError(0, "Couldn't load the uploader. The app may have been updated: reload this page and try again.");
+  });
   const token = tokenStore.get();
   const created: LessonFile[] = [];
   for (const f of files) {
@@ -495,3 +552,30 @@ export async function openFile(file: { id: string; name: string }, mode: "view" 
 }
 
 export const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+
+/** Shrinks a photo in the browser (phones take 5 to 12 MB ones), which also strips its GPS location, then uploads it. */
+export async function uploadPicture(file: File): Promise<Pic> {
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw new ApiError(400, `“${file.name}” isn't a picture this browser can open. Use a JPG or PNG.`);
+  });
+  const scale = Math.min(1, 1800 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#fff"; // JPEG has no transparency
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", 0.85));
+  if (!blob) throw new ApiError(400, `Couldn't read “${file.name}”.`);
+  const form = new FormData();
+  form.append("picture", blob, "picture.jpg");
+  return apiUpload<Pic>("/pictures", form);
+}
+
+export async function pictureUrl(id: string) {
+  const token = tokenStore.get();
+  const res = await fetch(`${BASE}/pictures/${id}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) throw new ApiError(res.status, "Picture not available");
+  return URL.createObjectURL(await res.blob());
+}

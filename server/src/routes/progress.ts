@@ -1,11 +1,13 @@
 import { Router } from "express";
 import { z } from "zod";
-import { assertClassAccess, assertClassEditable, h, HttpError, parse, prisma, zId, zOptDate } from "../lib.js";
+import { gradeWrites } from "../bulk.js";
+import { dateOnly, localDate } from "../time.js";
+import { assertClassAccess, assertClassEditable, h, HttpError, parse, prisma, zId, zName, zOptDate } from "../lib.js";
 
 export const progressRouter = Router();
 
 const assessmentInput = z.object({
-  title: z.string().trim().min(1),
+  title: zName,
   moduleId: zId.nullable().optional(),
   categoryId: zId.nullable().optional(),
   maxScore: z.coerce.number().positive().default(100),
@@ -79,7 +81,7 @@ progressRouter.put(
     const { grades } = parse(
       z.object({
         grades: z.array(
-          z.object({ studentId: zId, score: z.number().min(0).nullable(), comment: z.string().default("") }),
+          z.object({ studentId: zId, score: z.number().min(0).nullable(), comment: z.string().max(500).default("") }),
         ),
       }),
       req.body,
@@ -91,17 +93,7 @@ progressRouter.put(
     );
     if (grades.some((g) => !enrolled.has(g.studentId))) throw new HttpError(400, "A student in the list isn't enrolled in this class");
 
-    await prisma.$transaction(
-      grades.map((g) =>
-        g.score === null
-          ? prisma.grade.deleteMany({ where: { assessmentId: req.params.id, studentId: g.studentId } })
-          : prisma.grade.upsert({
-              where: { assessmentId_studentId: { assessmentId: req.params.id, studentId: g.studentId } },
-              create: { assessmentId: req.params.id, studentId: g.studentId, score: g.score, comment: g.comment },
-              update: { score: g.score, comment: g.comment },
-            }),
-      ),
-    );
+    await prisma.$transaction(await gradeWrites(req.params.id, grades));
     res.json({ ok: true });
   }),
 );
@@ -116,7 +108,8 @@ progressRouter.get(
       include: {
         level: { include: { modules: { orderBy: { position: "asc" }, include: { lessons: { select: { id: true } } } } } },
         enrollments: { include: { student: { select: { id: true, firstName: true, lastName: true } } } },
-        sessions: { select: { lessonId: true, attendance: { select: { studentId: true, status: true } } } },
+        // Only sessions that have happened: upcoming and cancelled ones are not progress.
+        sessions: { where: { status: { not: "CANCELLED" }, date: { lte: dateOnly(localDate()) } }, select: { lessonId: true, attendance: { select: { studentId: true, status: true } } } },
         assessments: { select: { id: true, maxScore: true, grades: { select: { studentId: true, score: true } } } },
       },
     });

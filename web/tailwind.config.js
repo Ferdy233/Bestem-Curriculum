@@ -9,19 +9,19 @@ export default {
         sans: ['"Inter Variable"', "Inter", ...defaultTheme.fontFamily.sans],
       },
       colors: {
-        // BeSTEM website palette (500 is the brand blue)
+        // Taken from the BeSTEM logo: the chip runs 400 to 700, the lettering 800 to 950.
         brand: {
-          50: "hsl(210 100% 97%)",
-          100: "hsl(210 100% 93%)",
-          200: "hsl(210 100% 85%)",
-          300: "hsl(210 100% 75%)",
-          400: "hsl(210 100% 65%)",
-          500: "hsl(210 100% 56%)",
-          600: "hsl(210 90% 48%)",
-          700: "hsl(210 90% 40%)",
-          800: "hsl(210 95% 30%)",
-          900: "hsl(210 100% 20%)",
-          950: "hsl(212 100% 13%)",
+          50: "#eef8ff",
+          100: "#d6eeff",
+          200: "#a6dbff",
+          300: "#5cc4ff",
+          400: "#00a8f0",
+          500: "#0090f0",
+          600: "#0074dc",
+          700: "#0058c4",
+          800: "#003c9c",
+          900: "#003084",
+          950: "#00246c",
         },
       },
       boxShadow: {

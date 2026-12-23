@@ -5,6 +5,7 @@ import { api, DAYS_SHORT, termLabel, type School } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useApi, useMut } from "../lib/hooks";
 import { Badge, Button, Card, ConfirmDelete, Empty, ErrorBox, Loading, PageHeader } from "../components/ui";
+import { SchoolLogo } from "../components/SchoolLogo";
 import { SchoolFormModal } from "./SchoolsPage";
 
 type SchoolDetail = School & {
@@ -45,7 +46,7 @@ export default function SchoolDetailPage() {
       <PageHeader
         title={
           <span className="flex items-center gap-3">
-            {s.name} {!s.active && <Badge>Inactive</Badge>}
+            <SchoolLogo id={s.id} className="h-16 w-16" /> {s.name} {!s.active && <Badge>Inactive</Badge>}
           </span>
         }
         subtitle={[s.area, s.address].filter(Boolean).join(" · ")}
@@ -90,6 +91,13 @@ export default function SchoolDetailPage() {
               <p className="flex items-center gap-2">
                 <MapPin className="h-4 w-4 text-slate-400" /> {s.address}
               </p>
+            )}
+            {s.lat != null && s.lng != null ? (
+              <a href={`https://www.google.com/maps?q=${s.lat},${s.lng}`} target="_blank" rel="noreferrer" className="inline-block text-brand-700 hover:underline">
+                Open in Google Maps
+              </a>
+            ) : (
+              isAdmin && <p className="text-amber-800">No map location saved, so clock-ins here can't be checked. Add it under Edit.</p>
             )}
             {s.notes && <p className="whitespace-pre-wrap border-t border-slate-100 pt-2 text-slate-600">{s.notes}</p>}
           </Card>

@@ -1,31 +1,64 @@
 import bcrypt from "bcryptjs";
 import { Router } from "express";
 import { z } from "zod";
-import { authenticate, h, HttpError, parse, prisma, signToken } from "../lib.js";
+import { activeSanctions, authenticate, h, HttpError, parse, prisma, signToken, zEmail } from "../lib.js";
 
 export const authRouter = Router();
 
-// Simple in-memory throttle on failed logins per email+IP.
+// First line of defence: failed logins per email+IP, in memory.
 const failures = new Map<string, { count: number; until: number }>();
+// Second: failed logins per account, kept in the database so it holds across serverless instances.
+const MAX_ACCOUNT_FAILURES = 15;
+const LOCK_MS = 10 * 60_000;
+
+/**
+ * For a correct password on an inactive account. Blocked by a penalty: says why, and takes the one appeal.
+ * Block has run out: switches the account back on. Switched off for any other reason: false, like a wrong password.
+ */
+async function blockedOrBack(userId: string, appeal?: string) {
+  const block = (await activeSanctions(userId)).find((s) => s.kind === "BLOCK");
+  if (block) {
+    if (appeal && !block.appeal) {
+      await prisma.sanction.update({ where: { id: block.id }, data: { appeal } });
+      block.appeal = appeal;
+    }
+    const length = block.until ? `until ${block.until.toISOString().slice(0, 10)}` : "with no end date";
+    const next = block.verdict ? ` Your appeal was turned down: ${block.verdict}` : block.appeal ? " Your appeal has been sent. An administrator will decide." : "";
+    throw new HttpError(403, `Your account is blocked ${length}. Reason: ${block.reason}${next}`, block.appeal ? "BLOCKED" : "BLOCKED_CAN_APPEAL");
+  }
+  const over = await prisma.sanction.updateMany({ where: { userId, kind: "BLOCK", lifted: false }, data: { lifted: true } });
+  if (over.count) await prisma.user.update({ where: { id: userId }, data: { active: true } });
+  return over.count > 0;
+}
 
 authRouter.post(
   "/login",
   h(async (req, res) => {
-    const { email, password } = parse(z.object({ email: z.string().email(), password: z.string().min(1) }), req.body);
+    const { email, password, appeal } = parse(z.object({ email: zEmail, password: z.string().min(1).max(200), appeal: z.string().trim().max(5000).optional() }), req.body);
     const key = `${email.toLowerCase()}|${req.ip}`;
     const f = failures.get(key);
     if (f && f.count >= 5 && f.until > Date.now()) throw new HttpError(429, "Too many attempts, try again in a few minutes");
 
     const user = await prisma.user.findUnique({ where: { email: email.toLowerCase() } });
-    const ok = user && user.active && (await bcrypt.compare(password, user.passwordHash));
+    const windowOpen = user?.loginFailedAt && Date.now() - user.loginFailedAt.getTime() < LOCK_MS;
+    if (user && windowOpen && (user.loginFailures ?? 0) >= MAX_ACCOUNT_FAILURES) throw new HttpError(429, "Too many attempts, try again in a few minutes");
+    const known = user && (await bcrypt.compare(password, user.passwordHash));
+    const ok = known && (user.active || (await blockedOrBack(user.id, appeal)));
     if (!ok) {
       const count = (f && f.until > Date.now() ? f.count : 0) + 1;
-      failures.set(key, { count, until: Date.now() + 10 * 60_000 });
+      failures.set(key, { count, until: Date.now() + LOCK_MS });
+      if (user) {
+        await prisma.user.update({
+          where: { id: user.id },
+          data: { loginFailures: windowOpen && user.loginFailures ? { increment: 1 } : 1, loginFailedAt: new Date() },
+        });
+      }
       throw new HttpError(401, "Wrong email or password");
     }
     failures.delete(key);
+    if (user.loginFailures) await prisma.user.update({ where: { id: user.id }, data: { loginFailures: 0 } });
     const authUser = { id: user.id, role: user.role, name: user.name, email: user.email };
-    res.json({ token: signToken(authUser), user: authUser });
+    res.json({ token: signToken(user), user: authUser });
   }),
 );
 
@@ -54,12 +87,13 @@ authRouter.post(
   authenticate,
   h(async (req, res) => {
     const { currentPassword, newPassword } = parse(
-      z.object({ currentPassword: z.string().min(1), newPassword: z.string().min(8, "must be at least 8 characters") }),
+      z.object({ currentPassword: z.string().min(1).max(200), newPassword: z.string().min(8, "must be at least 8 characters").max(200) }),
       req.body,
     );
     const user = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id } });
     if (!(await bcrypt.compare(currentPassword, user.passwordHash))) throw new HttpError(400, "Current password is wrong");
-    await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await bcrypt.hash(newPassword, 10) } });
-    res.json({ ok: true });
+    const updated = await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await bcrypt.hash(newPassword, 10) } });
+    // Every other device is signed out; this one carries on with a fresh token.
+    res.json({ ok: true, token: signToken(updated) });
   }),
 );

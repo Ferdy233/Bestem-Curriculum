@@ -1,18 +1,21 @@
 import { Router } from "express";
 import { z } from "zod";
-import { classesOf, h, HttpError, isAdmin, parse, prisma, requireAdmin } from "../lib.js";
+import { classesOf, h, HttpError, isAdmin, parse, prisma, requireAdmin, zEmail, zLong, zName, zShort } from "../lib.js";
 
 export const schoolsRouter = Router();
 
 const schoolInput = z.object({
-  name: z.string().trim().min(1),
-  area: z.string().default(""),
-  address: z.string().default(""),
-  contactName: z.string().default(""),
-  contactPhone: z.string().default(""),
-  contactEmail: z.string().trim().email().or(z.literal("")).default(""),
-  notes: z.string().default(""),
+  name: zName,
+  area: zShort.default(""),
+  address: zShort.default(""),
+  contactName: zShort.default(""),
+  contactPhone: zShort.default(""),
+  contactEmail: zEmail.or(z.literal("")).default(""),
+  notes: zLong.default(""),
   active: z.boolean().default(true),
+  lat: z.number().min(-90).max(90).nullable().optional(),
+  lng: z.number().min(-180).max(180).nullable().optional(),
+  logo: z.string().max(200_000, "is too big").regex(/^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/]+=*$/, "must be a picture").nullable().optional(),
 });
 
 schoolsRouter.get(

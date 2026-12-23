@@ -1,8 +1,9 @@
 import { AlertTriangle, BellRing, Building2, CalendarPlus, CheckCircle2, Clock, MapPin, Pencil, Send, Users } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
-import { api, fmtDay, timeRange, toDateInput, type EventItem, type ReminderResult, type School } from "../lib/api";
+import { LOCALE, api, fmtDay, timeRange, toDateInput, type EventItem, type Pic, type ReminderResult, type School } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useApi, useMut } from "../lib/hooks";
+import { AddPictures, Gallery, PictureEditor } from "../components/Pictures";
 import { Badge, Button, Card, ConfirmDelete, Empty, ErrorBox, Field, Input, Loading, Modal, PageHeader, Tabs, Textarea, cx } from "../components/ui";
 
 type When = "upcoming" | "past";
@@ -49,7 +50,7 @@ export default function EventsPage() {
           {when === "upcoming" && (isAdmin ? "Create an event to invite schools and instructors." : "When you're invited to an event it shows up here.")}
         </Empty>
       ) : (
-        <div className="space-y-4">
+        <div className="grid gap-6 xl:grid-cols-2">
           {data.map((e) => (
             <EventCard key={e.id} event={e} isAdmin={isAdmin} past={when === "past"} onEdit={() => setEditing(e)} onRemind={() => setReminding(e)} />
           ))}
@@ -66,33 +67,62 @@ export default function EventsPage() {
 
 function EventCard({ event: e, isAdmin, past, onEdit, onRemind }: { event: EventItem; isAdmin: boolean; past: boolean; onEdit: () => void; onRemind: () => void }) {
   const del = useMut(() => api(`/events/${e.id}`, { method: "DELETE" }), keys);
+  const addPhotos = useMut((pics: Pic[]) => api(`/events/${e.id}/pictures`, { body: { pictureIds: pics.map((p) => p.id) } }), keys);
   const d = new Date(e.date);
   return (
-    <Card className={cx("flex flex-col gap-5 p-5 sm:flex-row", past && "opacity-80")}>
-      <div className="flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-xl bg-brand-50 leading-none text-brand-700 ring-1 ring-inset ring-brand-100">
-        <span className="text-[11px] font-semibold uppercase tracking-wide">{d.toLocaleDateString(undefined, { month: "short", timeZone: "UTC" })}</span>
-        <span className="mt-1 text-2xl font-semibold tabular-nums">{d.toLocaleDateString(undefined, { day: "numeric", timeZone: "UTC" })}</span>
+    <Card className="flex flex-col overflow-hidden">
+      <div className="relative">
+        {e.pictures.length ? (
+          <Gallery pictures={e.pictures} alt={e.title} cover />
+        ) : (
+          <div className="flex h-56 items-center justify-center bg-gradient-to-br from-brand-500 to-brand-900 px-8 text-center text-2xl font-semibold text-white sm:h-72">{e.title}</div>
+        )}
+        <div className="pointer-events-none absolute left-4 top-4 flex h-16 w-16 flex-col items-center justify-center rounded-xl bg-white leading-none text-brand-800 shadow-lift">
+          <span className="text-xs font-semibold">{d.toLocaleDateString(LOCALE, { month: "short", timeZone: "UTC" })}</span>
+          <span className="mt-1 text-2xl font-semibold tabular-nums">{d.toLocaleDateString(LOCALE, { day: "numeric", timeZone: "UTC" })}</span>
+        </div>
       </div>
 
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-lg font-semibold text-slate-900">{e.title}</h2>
-            <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-500">
-              <span className="inline-flex items-center gap-1.5">
-                <Clock className="h-3.5 w-3.5" />
-                {fmtDay(e.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
-                {timeRange(e) && ` · ${timeRange(e)}`}
-              </span>
-              {e.location && (
-                <span className="inline-flex items-center gap-1.5">
-                  <MapPin className="h-3.5 w-3.5" /> {e.location}
+      <div className="flex flex-1 flex-col p-5">
+        <h2 className="text-lg font-semibold text-slate-900">{e.title}</h2>
+        <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-600">
+          <span className="inline-flex items-center gap-1.5">
+            <Clock className="h-3.5 w-3.5" />
+            {fmtDay(e.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
+            {timeRange(e) && `, ${timeRange(e)}`}
+          </span>
+          {e.location && (
+            <span className="inline-flex items-center gap-1.5">
+              <MapPin className="h-3.5 w-3.5" /> {e.location}
+            </span>
+          )}
+        </div>
+
+        {e.description && <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-slate-700">{e.description}</p>}
+
+        {(isAdmin || e.schools.length > 0 || e.instructors.length > 0) && (
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <PeopleList icon={<Building2 className="h-3.5 w-3.5" />} title={`Schools (${e.schools.length})`} empty="No schools invited">
+              {e.schools.map((s) => (
+                <span key={s.id} className="inline-flex items-center gap-1" title={s.contactEmail ? `Contact: ${s.contactName || ""} ${s.contactEmail}` : "No contact email: this school can't get reminders"}>
+                  <Badge tone={s.contactEmail ? "blue" : "amber"}>{s.name}</Badge>
                 </span>
-              )}
-            </div>
+              ))}
+            </PeopleList>
+            <PeopleList icon={<Users className="h-3.5 w-3.5" />} title={`Instructors (${e.instructors.length})`} empty="No instructors invited">
+              {e.instructors.map((u) => (
+                <Badge key={u.id} tone={u.active ? "slate" : "amber"}>
+                  {u.name}
+                </Badge>
+              ))}
+            </PeopleList>
           </div>
+        )}
+
+        <div className="mt-auto flex flex-wrap items-center gap-2 pt-5">
+          <AddPictures onAdded={(pics) => addPhotos.mutate(pics)} />
           {isAdmin && (
-            <div className="flex flex-wrap items-center gap-2">
+            <>
               {!past && (
                 <Button size="sm" onClick={onRemind}>
                   <BellRing className="h-3.5 w-3.5" /> Send reminder
@@ -102,46 +132,23 @@ function EventCard({ event: e, isAdmin, past, onEdit, onRemind }: { event: Event
                 <Pencil className="h-3.5 w-3.5" /> Edit
               </Button>
               <ConfirmDelete onConfirm={() => del.mutate()} loading={del.isPending} />
-            </div>
+            </>
           )}
         </div>
 
-        {e.description && <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-slate-700">{e.description}</p>}
-
-        <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          <PeopleList icon={<Building2 className="h-3.5 w-3.5" />} title={`Schools (${e.schools.length})`} empty="No schools invited">
-            {e.schools.map((s) => (
-              <span key={s.id} className="inline-flex items-center gap-1" title={s.contactEmail ? `Contact: ${s.contactName || ""} ${s.contactEmail}` : "No contact email: this school can't get reminders"}>
-                <Badge tone={s.contactEmail ? "blue" : "amber"}>{s.name}</Badge>
-              </span>
-            ))}
-          </PeopleList>
-          <PeopleList icon={<Users className="h-3.5 w-3.5" />} title={`Instructors (${e.instructors.length})`} empty="No instructors invited">
-            {e.instructors.map((u) => (
-              <Badge key={u.id} tone={u.active ? "slate" : "amber"}>
-                {u.name}
-              </Badge>
-            ))}
-          </PeopleList>
-        </div>
-
         {isAdmin && (
-          <p className="mt-4 text-xs text-slate-500">
+          <p className="mt-3 text-xs text-slate-500">
             {e.lastReminderAt ? (
               <span className="inline-flex items-center gap-1 text-emerald-700">
-                <CheckCircle2 className="h-3.5 w-3.5" /> Last reminder sent {new Date(e.lastReminderAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+                <CheckCircle2 className="h-3.5 w-3.5" /> Last reminder sent {new Date(e.lastReminderAt).toLocaleString(LOCALE, { dateStyle: "medium", timeStyle: "short" })}
               </span>
             ) : (
               "No reminder sent yet."
             )}
-            {e.createdBy && ` · Created by ${e.createdBy.name}`}
+            {e.createdBy && ` Created by ${e.createdBy.name}.`}
           </p>
         )}
-        {del.error && (
-          <div className="mt-3">
-            <ErrorBox error={del.error} />
-          </div>
-        )}
+        <ErrorBox error={del.error || addPhotos.error} />
       </div>
     </Card>
   );
@@ -173,8 +180,9 @@ function EventForm({ event, onClose }: { event: EventItem | null; onClose: () =>
     schoolIds: event?.schools.map((s) => s.id) ?? [],
     instructorIds: event?.instructors.map((u) => u.id) ?? [],
   });
+  const [pictures, setPictures] = useState<Pic[]>(event?.pictures ?? []);
   const save = useMut(
-    () => api(event ? `/events/${event.id}` : "/events", { method: event ? "PUT" : "POST", body: f }),
+    () => api(event ? `/events/${event.id}` : "/events", { method: event ? "PUT" : "POST", body: { ...f, pictureIds: pictures.map((p) => p.id) } }),
     keys,
     onClose,
   );
@@ -195,6 +203,7 @@ function EventForm({ event, onClose }: { event: EventItem | null; onClose: () =>
         <Field label="Title">
           <Input required autoFocus value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="e.g. Inter-school Robotics Challenge" />
         </Field>
+        <PictureEditor pictures={pictures} onChange={setPictures} hint="Flyers, photos and project pictures. The first one is the cover." />
         <div className="grid gap-4 sm:grid-cols-3">
           <Field label="Date">
             <Input type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
@@ -356,7 +365,7 @@ function RemindDialog({ event: e, onClose }: { event: EventItem; onClose: () => 
         <ErrorBox error={send.error} />
         <p className="text-sm text-slate-600">
           An email goes out now with the event's date, time, place and details.
-          {e.lastReminderAt && ` A reminder was last sent ${new Date(e.lastReminderAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}.`}
+          {e.lastReminderAt && ` A reminder was last sent ${new Date(e.lastReminderAt).toLocaleString(LOCALE, { dateStyle: "medium", timeStyle: "short" })}.`}
         </p>
 
         <div className="space-y-2">

@@ -1,4 +1,6 @@
 import { prisma } from "./lib.js";
+import { attendanceSettings, closePastDays } from "./attendanceRules.js";
+import { alertUser } from "./push.js";
 import { APP_URL, markSkipped, sendMail } from "./mailer.js";
 import { dateOnly, localDate, localTime, prettyDate, ymd, zonedInstant } from "./time.js";
 
@@ -32,7 +34,7 @@ export function outstandingReportsWhere(instructorId: string) {
   return { instructorId, status: "SCHEDULED" as const, date: { lte: dateOnly(localDate()) }, report: { is: null } };
 }
 
-/** Build and send one person's morning digest. Returns false if there was nothing to say. */
+/** Build and send one person's morning digest. Returns what happened to the email. */
 export async function sendDigest(
   user: { id: string; name: string; email: string; role: string },
   opts: { dedupeKey?: string; force?: boolean; now?: Date } = {},
@@ -57,13 +59,14 @@ export async function sendDigest(
   ]);
   if (!todays.length && !owed.length && !sentBack && !toReview && !opts.force) {
     if (opts.dedupeKey) await markSkipped(opts.dedupeKey, user.email, "digest");
-    return false;
+    return "SKIPPED" as const;
   }
 
   const first = user.name.split(" ")[0];
   const parts: string[] = [opts.dedupeKey ? `Good morning ${first},` : `Hi ${first},`];
   if (todays.length) parts.push(`Your sessions today, ${prettyDate(today)}:`, todays.map((s) => `• ${describeSession(s)}`).join("\n"));
   else parts.push("You have no sessions scheduled today.");
+  if (todays.length && opts.dedupeKey && user.role === "INSTRUCTOR") parts.push(`Remember to clock in before ${settings?.workStart ?? "08:00"} on the app's front page.`);
   if (owed.length) {
     parts.push(
       `You have ${owed.length} session report${owed.length === 1 ? "" : "s"} still to submit:`,
@@ -78,7 +81,7 @@ export async function sendDigest(
     : owed.length
       ? `${owed.length} session report${owed.length === 1 ? "" : "s"} due`
       : "Your BeSTEM update";
-  await sendMail({
+  return sendMail({
     to: user.email,
     subject,
     text: parts.join("\n\n"),
@@ -86,7 +89,6 @@ export async function sendDigest(
     dedupeKey: opts.dedupeKey,
     link: { url: `${APP_URL}/reports`, label: owed.length || sentBack ? "Write reports" : "Open the app" },
   });
-  return true;
 }
 
 export async function sendSessionReminder(sessionId: string, dedupeKey?: string, now = new Date()) {
@@ -118,7 +120,8 @@ export async function runReminders(now = new Date()) {
   if (running) return;
   running = true;
   try {
-    const settings = await prisma.setting.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} });
+    const settings = await attendanceSettings();
+    await closePastDays(now);
     if (!settings.remindersEnabled) return;
     const today = localDate(now);
     const time = localTime(now);
@@ -130,6 +133,9 @@ export async function runReminders(now = new Date()) {
         const key = `digest:${u.id}:${today}`;
         if (await prisma.emailLog.findUnique({ where: { dedupeKey: key } })) continue;
         await sendDigest(u, { dedupeKey: key, now });
+        if (u.role === "INSTRUCTOR" && time < settings.workStart && (await prisma.session.count({ where: { instructorId: u.id, date: dateOnly(today), status: "SCHEDULED" } }))) {
+          await alertUser(u.id, { title: `Clock in before ${settings.workStart} today`, url: "/" });
+        }
       }
     }
 

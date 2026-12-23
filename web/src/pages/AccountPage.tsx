@@ -1,6 +1,6 @@
 import { Check } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { api } from "../lib/api";
+import { api, tokenStore } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useMut } from "../lib/hooks";
 import { Button, Card, ErrorBox, Field, Input, PageHeader } from "../components/ui";
@@ -12,9 +12,10 @@ export default function AccountPage() {
   const [confirm, setConfirm] = useState("");
   const [done, setDone] = useState(false);
   const change = useMut(
-    () => api("/auth/change-password", { body: { currentPassword, newPassword } }),
+    () => api<{ token: string }>("/auth/change-password", { body: { currentPassword, newPassword } }),
     [],
-    () => {
+    (r) => {
+      tokenStore.set(r.token); // other devices are signed out; this one stays in
       setDone(true);
       setCurrent("");
       setNew("");
@@ -54,7 +55,7 @@ export default function AccountPage() {
             </Button>
             {done && (
               <span className="flex items-center gap-1 text-sm text-emerald-600">
-                <Check className="h-4 w-4" /> Password changed
+                <Check className="h-4 w-4" /> Password changed. Other devices were signed out
               </span>
             )}
           </div>

@@ -124,6 +124,12 @@ model Setting {
   dailyDigestTime       String  @default("06:30")
   reminderMinutesBefore Int     @default(60)
   reportReminders       Boolean @default(true)
+
+  // Staff clock-in: late from workStart on, on weekdays
+  workStart         String @default("08:00")
+  lateInviteMinutes Int    @default(45)
+  lateInviteCount   Int    @default(3)
+  missedWarnCount   Int    @default(3)
 }
 
 model User {
@@ -135,6 +141,9 @@ model User {
   active         Boolean         @default(true)
   phone          String          @default("")
   emailReminders Boolean         @default(true)
+  /// Recent failed sign-ins (see routes/auth.ts). Optional, so existing records need no migration.
+  loginFailures  Int?
+  loginFailedAt  DateTime?
   createdAt      DateTime        @default(now())
   classes        Class[]
   sessions       Session[]       @relation("SessionInstructor")
@@ -145,6 +154,14 @@ model User {
   events         Event[]         @relation("EventInstructors", fields: [eventIds], references: [id])
   eventsCreated  Event[]         @relation("EventCreator")
   filesUploaded  LessonFile[]    @relation("FileUploader")
+  pictures       Picture[]
+  posts          Post[]
+  comments       Comment[]
+  messagesSent   Message[]       @relation("MessageFrom")
+  messagesGot    Message[]       @relation("MessageTo")
+  sanctions      Sanction[]
+  devices        Device[]
+  attendance     StaffAttendance[]
   assistingIds   String[]
   assisting      Class[]         @relation("ClassAssistants", fields: [assistingIds], references: [id])
 }
@@ -312,6 +329,26 @@ model Session {
   @@index([instructorId, date])
 }
 
+/// The staff register, kept by admins: one mark per person per day.
+model StaffAttendance {
+  id       String           @id @default(cuid()) @map("_id")
+  userId   String
+  user     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date     DateTime
+  status   AttendanceStatus
+  note     String           @default("")
+  markedBy String
+  /// Set when the person clocked in themselves, with where they were.
+  clockedAt DateTime?
+  lat       Float?
+  lng       Float?
+  /// Metres either way.
+  accuracy  Int?
+
+  @@unique([userId, date])
+  @@index([date])
+}
+
 model Attendance {
   id        String           @id @default(cuid()) @map("_id")
   sessionId String
@@ -384,6 +421,11 @@ model School {
   contactEmail String   @default("")
   notes        String   @default("")
   active       Boolean  @default(true)
+  /// A small picture as a data: URL, so it also prints on report cards.
+  logo         String?
+  /// Where the school is, to check clock-ins against. Both or neither.
+  lat          Float?
+  lng          Float?
   createdAt    DateTime @default(now())
   classes      Class[]
   eventIds     String[]
@@ -462,8 +504,137 @@ model Event {
   createdById    String?
   createdBy      User?     @relation("EventCreator", fields: [createdById], references: [id], onDelete: SetNull)
   lastReminderAt DateTime?
+  pictures       Picture[]
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
   @@index([date])
+}
+
+/// A photo or flyer on an event or a news feed post. Both ids are null between uploading and saving.
+model Picture {
+  id           String   @id @default(cuid()) @map("_id")
+  storedName   String   @unique
+  mimeType     String
+  position     Int      @default(0)
+  uploadedById String
+  uploadedBy   User     @relation(fields: [uploadedById], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  eventId      String?
+  event        Event?   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  postId       String?
+  post         Post?    @relation(fields: [postId], references: [id], onDelete: Cascade)
+  createdAt    DateTime @default(now())
+
+  @@index([eventId])
+  @@index([postId])
+  @@index([uploadedById])
+}
+
+model Post {
+  id        String    @id @default(cuid()) @map("_id")
+  authorId  String
+  author    User      @relation(fields: [authorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  body      String
+  /// Who last changed the words, if anyone did.
+  editedBy  String?
+  pictures  Picture[]
+  comments  Comment[]
+  /// Ids of the people who have opened the feed with this post on it. Kept for admins' posts only.
+  seenBy    String[]
+  createdAt DateTime  @default(now())
+
+  @@index([createdAt])
+}
+
+model Comment {
+  id        String   @id @default(cuid()) @map("_id")
+  postId    String
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User     @relation(fields: [authorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  body      String
+  /// Who last changed the words, if anyone did.
+  editedBy  String?
+  createdAt DateTime @default(now())
+
+  @@index([postId])
+}
+
+/// A private message between two staff members.
+model Message {
+  id        String    @id @default(cuid()) @map("_id")
+  fromId    String
+  from      User      @relation("MessageFrom", fields: [fromId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  toId      String
+  to        User      @relation("MessageTo", fields: [toId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  body      String
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([fromId, toId, createdAt])
+  @@index([toId, readAt])
+}
+
+/// A browser that asked for alerts about new messages (Web Push).
+model Device {
+  id       String @id @default(cuid()) @map("_id")
+  userId   String
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint String @unique
+  p256dh   String
+  auth     String
+
+  @@index([userId])
+}
+
+enum FlagTarget {
+  POST
+  COMMENT
+  MESSAGE
+}
+
+/// Someone reported a post, comment or message. Names and text are copied, so the record outlives a deletion.
+model Flag {
+  id           String     @id @default(cuid()) @map("_id")
+  target       FlagTarget
+  targetId     String
+  text         String
+  authorId     String
+  authorName   String
+  reporterId   String
+  reporterName String
+  reason       String
+  open         Boolean    @default(true)
+  outcome      String     @default("")
+  createdAt    DateTime   @default(now())
+
+  @@index([open, createdAt])
+}
+
+enum SanctionKind {
+  WARNING
+  OFFICE
+  PAUSE
+  BLOCK
+}
+
+/// A penalty an admin gave an instructor. PAUSE stops posting, commenting and chat; BLOCK stops sign-in.
+/// `until` null means it has no end date. The instructor can appeal once, and an admin gives a verdict.
+model Sanction {
+  id        String       @id @default(cuid()) @map("_id")
+  userId    String
+  user      User         @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  kind      SanctionKind
+  reason    String
+  until     DateTime?
+  lifted    Boolean      @default(false)
+  givenBy   String
+  /// Set on notices the attendance rules gave, e.g. "attendance:2027-01-12".
+  rule      String?
+  appeal    String       @default("")
+  verdict   String       @default("")
+  verdictBy String       @default("")
+  createdAt DateTime     @default(now())
+
+  @@index([userId])
 }

@@ -1,6 +1,7 @@
 import type { Request } from "express";
 import { Router } from "express";
 import { z } from "zod";
+import { attendanceWrites } from "../bulk.js";
 import { h, HttpError, isAdmin, lockReason, parse, prisma, requireAdmin, zId } from "../lib.js";
 import { APP_URL, sendMail } from "../mailer.js";
 import { describeSession, outstandingReportsWhere, sendDigest } from "../reminders.js";
@@ -192,13 +193,7 @@ reportsRouter.put(
 
     const reportData = { summary: d.summary, challenges: d.challenges, nextSteps: d.nextSteps };
     await prisma.$transaction([
-      ...(d.attendance ?? []).map((a) =>
-        prisma.attendance.upsert({
-          where: { sessionId_studentId: { sessionId: s.id, studentId: a.studentId } },
-          create: { sessionId: s.id, studentId: a.studentId, status: a.status },
-          update: { status: a.status },
-        }),
-      ),
+      ...(await attendanceWrites(s.id, d.attendance ?? [])),
       prisma.session.update({ where: { id: s.id }, data: { lessonId: d.lessonId, status: "COMPLETED" } }),
       prisma.sessionReport.upsert({
         where: { sessionId: s.id },
@@ -267,7 +262,8 @@ reportsRouter.post(
     const user = await prisma.user.findUnique({ where: { id: req.params.id } });
     if (!user || !user.active) throw new HttpError(404, "Instructor not found or inactive");
     const owed = await prisma.session.count({ where: outstandingReportsWhere(user.id) });
-    await sendDigest(user, { force: true });
-    res.json({ ok: true, outstanding: owed });
+    // The page must not claim an email went out when it was only logged.
+    const result = await sendDigest(user, { force: true });
+    res.json({ ok: result === "SENT", result, outstanding: owed });
   }),
 );

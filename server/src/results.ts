@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { resultWrites } from "./bulk.js";
 import { prisma } from "./lib.js";
 
 export type Band = { grade: string; minScore: number; remark: string };
@@ -14,17 +15,22 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
  * - A student's score in a category is the average of their percentages in that category's assessments.
  *   Ungraded assessments are left out and reported as "missing" so staff can fill them in.
  * - The final score is the weighted average of the category scores, using the weights from Settings,
- *   over the categories this class actually used. Assessments without a category only count
+ *   over the categories this class actually used. A student with nothing recorded in one of those
+ *   categories is Incomplete: no final score, grade or position until it is marked. Assessments without a category only count
  *   when the class has no categorised assessments at all.
  * - Positions rank students by final score; equal scores share a position (1, 2, 2, 4).
  * - Attendance rate counts Present and Late as attended.
  */
-export async function computeClassResults(classId: string) {
-  const [cls, allCategories, bands] = await Promise.all([
+export const gradingRules = () =>
+  Promise.all([prisma.assessmentCategory.findMany({ orderBy: { position: "asc" } }), prisma.gradeBand.findMany({ orderBy: { minScore: "desc" } })]);
+
+export async function computeClassResults(classId: string, rules = gradingRules()) {
+  const [cls, [allCategories, bands]] = await Promise.all([
     prisma.class.findUniqueOrThrow({
       where: { id: classId },
       include: {
         term: true,
+        school: { select: { id: true, name: true } },
         instructor: { select: { id: true, name: true } },
         level: { select: { id: true, name: true, program: { select: { id: true, name: true } } } },
         enrollments: {
@@ -39,8 +45,7 @@ export async function computeClassResults(classId: string) {
         results: true,
       },
     }),
-    prisma.assessmentCategory.findMany({ orderBy: { position: "asc" } }),
-    prisma.gradeBand.findMany({ orderBy: { minScore: "desc" } }),
+    rules,
   ]);
 
   const categorised = cls.assessments.filter((a) => a.categoryId);
@@ -78,7 +83,8 @@ export async function computeClassResults(classId: string) {
     });
     const scored = categories.filter((c) => c.score !== null && c.weight > 0);
     const wsum = scored.reduce((s, c) => s + c.weight, 0);
-    const finalScore = wsum > 0 ? round1(scored.reduce((s, c) => s + c.weight * c.score!, 0) / wsum) : null;
+    const incomplete = categories.some((c) => c.weight > 0 && c.score === null) && scored.length > 0;
+    const finalScore = wsum > 0 && !incomplete ? round1(scored.reduce((s, c) => s + c.weight * c.score!, 0) / wsum) : null;
     const marks = cls.sessions.flatMap((s) => s.attendance.filter((a) => a.studentId === sid));
     const attended = marks.filter((m) => m.status === "PRESENT" || m.status === "LATE").length;
     const band = bandFor(finalScore, bands);
@@ -90,6 +96,7 @@ export async function computeClassResults(classId: string) {
       categories,
       missing: assessments.filter((a) => a.score === null && (groupOf(cls.assessments.find((x) => x.id === a.id)!) !== null)).length,
       finalScore,
+      incomplete,
       grade: band?.grade ?? null,
       gradeRemark: band?.remark ?? null,
       position: null as number | null,
@@ -119,6 +126,7 @@ export async function computeClassResults(classId: string) {
       publishedAt: cls.publishedAt,
       term: cls.term,
       level: cls.level,
+      school: cls.school,
       instructor: cls.instructor,
     },
     groups,
@@ -138,40 +146,35 @@ export async function snapshotResults(classId: string) {
   const r = await computeClassResults(classId);
   const now = new Date();
   await prisma.$transaction([
-    ...r.rows.map((row) => {
-      const data = {
+    ...(await resultWrites(classId, r.rows.map((row) => ({
+        studentId: row.student.id,
         finalScore: row.finalScore,
         grade: row.grade,
         gradeRemark: row.gradeRemark,
         position: row.position,
         classSize: row.classSize,
         attendanceRate: row.attendanceRate,
-        breakdown: { categories: row.categories, assessments: row.assessments, missing: row.missing } as Prisma.InputJsonValue,
+        breakdown: { categories: row.categories, assessments: row.assessments, missing: row.missing, incomplete: row.incomplete } as Prisma.InputJsonValue,
         publishedAt: now,
-      };
-      return prisma.termResult.upsert({
-        where: { classId_studentId: { classId, studentId: row.student.id } },
-        create: { classId, studentId: row.student.id, ...data },
-        update: data,
-      });
-    }),
+    })))),
     prisma.class.update({ where: { id: classId }, data: { resultsStatus: "PUBLISHED", publishedAt: now } }),
   ]);
 }
 
 /** Results as staff/report cards should see them: the frozen snapshot once published, otherwise live. */
-export async function classResultsView(classId: string) {
-  const r = await computeClassResults(classId);
+export async function classResultsView(classId: string, rules?: Awaited<ReturnType<typeof gradingRules>>) {
+  const r = await computeClassResults(classId, rules ? Promise.resolve(rules) : undefined);
   if (r.classInfo.resultsStatus !== "PUBLISHED") return { ...r, savedResults: undefined, frozen: false };
   const rows = r.rows.map((row) => {
     const s = r.savedResults.find((x) => x.studentId === row.student.id);
     if (!s?.publishedAt) return row;
-    const b = (s.breakdown ?? {}) as { categories?: ResultRow["categories"]; assessments?: ResultRow["assessments"]; missing?: number };
+    const b = (s.breakdown ?? {}) as { categories?: ResultRow["categories"]; assessments?: ResultRow["assessments"]; missing?: number; incomplete?: boolean };
     return {
       ...row,
       categories: b.categories ?? row.categories,
       assessments: b.assessments ?? row.assessments,
       missing: b.missing ?? row.missing,
+      incomplete: b.incomplete ?? false,
       finalScore: s.finalScore,
       grade: s.grade,
       gradeRemark: s.gradeRemark,

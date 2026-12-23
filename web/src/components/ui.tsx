@@ -1,5 +1,5 @@
 import { AlertCircle, Inbox, Loader2, X } from "lucide-react";
-import { useEffect, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
@@ -45,7 +45,7 @@ export function Button({
 // ---------------------------------------------------------------- Form fields
 
 const fieldBase =
-  "block rounded-lg border-0 bg-white px-3 py-2 text-sm text-slate-900 shadow-soft ring-1 ring-inset ring-slate-300 transition placeholder:text-slate-400 " +
+  "block rounded-lg border-0 bg-white px-3 py-2 text-base text-slate-900 shadow-soft sm:text-sm ring-1 ring-inset ring-slate-300 transition placeholder:text-slate-400 " +
   "hover:ring-slate-400 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-brand-500 " +
   "disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500 disabled:ring-slate-200";
 
@@ -77,9 +77,9 @@ export function Card({ children, className }: { children: ReactNode; className?:
   return (
     <div
       className={cx(
-        "card rounded-xl border border-slate-200/80 bg-white shadow-soft",
+        "card rounded-2xl border border-slate-200/80 bg-white shadow-soft",
         // Keep row hover backgrounds inside the rounded corners.
-        "[&>*:first-child]:rounded-t-xl [&>*:last-child]:rounded-b-xl",
+        "[&>*:first-child]:rounded-t-2xl [&>*:last-child]:rounded-b-2xl",
         className,
       )}
     >
@@ -114,10 +114,17 @@ export function Badge({ children, tone = "slate" }: { children: ReactNode; tone?
 }
 
 export function PageHeader({ title, subtitle, actions }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Name the browser tab after the page. The heading's first words are the name; badges follow it.
+  useEffect(() => {
+    const el = heading.current;
+    const text = typeof title === "string" ? title : (el?.firstElementChild?.firstChild?.textContent ?? el?.textContent);
+    document.title = text?.trim() ? `${text.trim()} · BeSTEM` : "BeSTEM Curriculum";
+  });
   return (
     <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
-        <h1 className="text-2xl font-semibold text-slate-900 sm:text-[1.75rem] sm:leading-9">{title}</h1>
+        <h1 ref={heading} className="text-2xl font-semibold text-slate-900 sm:text-[1.75rem] sm:leading-9">{title}</h1>
         {subtitle && <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-slate-500">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
@@ -138,34 +145,67 @@ export function Modal({
   children: ReactNode;
   wide?: boolean;
 }) {
+  const box = useRef<HTMLDivElement>(null);
+  const typed = useRef(false);
+  // Clicking outside, Escape and the X must not throw away a half-filled form.
+  const leave = () => {
+    if (!typed.current || window.confirm("Close without saving what you typed?")) onClose();
+  };
+  const leaveRef = useRef(leave);
+  leaveRef.current = leave;
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    typed.current = false;
+    const cameFrom = document.activeElement as HTMLElement | null;
+    const reachable = () =>
+      [...(box.current?.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea, [tabindex]") ?? [])].filter(
+        (el) => !el.matches(":disabled, [tabindex='-1']") && el.offsetParent !== null,
+      );
+    // Start in the first field, or on the dialog itself if it has none.
+    (reachable().find((el) => el.matches("input, select, textarea")) ?? box.current)?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") return leaveRef.current();
+      if (e.key !== "Tab") return;
+      const list = reachable();
+      const first = list[0];
+      const last = list[list.length - 1];
+      const at = document.activeElement;
+      if (!first || !box.current) return;
+      if (!box.current.contains(at) || (e.shiftKey ? at === first || at === box.current : at === last)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    };
     window.addEventListener("keydown", onKey);
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = overflow;
+      cameFrom?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
   if (!open) return null;
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-4 pt-[8vh] backdrop-blur-[2px] animate-fade-in"
-      onMouseDown={onClose}
+      onMouseDown={leave}
     >
       <div
+        ref={box}
+        tabIndex={-1}
+        onInput={() => (typed.current = true)}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={cx("w-full rounded-2xl bg-white shadow-pop ring-1 ring-slate-900/5 animate-scale-in", wide ? "max-w-3xl" : "max-w-lg")}
+        className={cx("w-full rounded-2xl bg-white shadow-pop outline-none ring-1 ring-slate-900/5 animate-scale-in", wide ? "max-w-3xl" : "max-w-lg")}
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-4 border-b border-slate-100 px-6 py-4">
           <h2 className="text-base font-semibold text-slate-900">{title}</h2>
           <button
-            onClick={onClose}
+            type="button"
+            onClick={leave}
             className="-mr-2 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
             aria-label="Close"
           >
@@ -209,19 +249,40 @@ export function Empty({ title, children, icon }: { title: string; children?: Rea
   );
 }
 
-/** A delete button that asks "Are you sure?" inline before acting. */
-export function ConfirmDelete({ onConfirm, label = "Delete", loading }: { onConfirm: () => void; label?: string; loading?: boolean }) {
+/** A button that asks "Are you sure?" inline before acting. Red by default, for deleting. */
+export function ConfirmDelete({
+  onConfirm,
+  label = "Delete",
+  loading,
+  variant = "danger",
+  icon,
+}: {
+  onConfirm: () => void;
+  label?: string;
+  loading?: boolean;
+  variant?: Variant;
+  icon?: ReactNode;
+}) {
   const [asking, setAsking] = useState(false);
   if (!asking)
     return (
-      <Button variant="danger" size="sm" onClick={() => setAsking(true)}>
+      <Button variant={variant} size="sm" loading={loading} onClick={() => setAsking(true)}>
+        {icon}
         {label}
       </Button>
     );
   return (
     <span className="inline-flex items-center gap-1 animate-fade-in">
       <span className="text-xs text-slate-600">Sure?</span>
-      <Button variant="danger" size="sm" loading={loading} onClick={onConfirm}>
+      <Button
+        variant={variant}
+        size="sm"
+        loading={loading}
+        onClick={() => {
+          setAsking(false);
+          onConfirm();
+        }}
+      >
         Yes, {label.toLowerCase()}
       </Button>
       <Button variant="ghost" size="sm" onClick={() => setAsking(false)}>
@@ -261,7 +322,7 @@ export function Stat({ label, value, icon, hint, highlight }: { label: string; v
   return (
     <div
       className={cx(
-        "relative overflow-hidden rounded-xl border p-4 shadow-soft sm:p-5",
+        "relative overflow-hidden rounded-2xl border p-4 shadow-soft sm:p-5",
         highlight ? "border-brand-800 bg-gradient-to-br from-brand-700 to-brand-950 text-white" : "border-slate-200/80 bg-white",
       )}
     >
@@ -293,5 +354,19 @@ export function ProgressBar({ value }: { value: number }) {
     </div>
   );
 }
+
+export const initials = (name = "") =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]!.toUpperCase())
+    .join("") || "?";
+
+export const Avatar = ({ name }: { name: string }) => (
+  <span aria-hidden className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-500 to-brand-700 text-xs font-semibold text-white">
+    {initials(name)}
+  </span>
+);
 
 export { cx };

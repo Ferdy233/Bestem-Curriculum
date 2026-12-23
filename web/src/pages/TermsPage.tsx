@@ -53,18 +53,12 @@ export default function TermsPage() {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {!t.isCurrent && (
-                  <Button variant="secondary" size="sm" onClick={() => makeCurrent.mutate(t.id)}>
-                    <Star className="h-3.5 w-3.5" /> Make current
-                  </Button>
+                  <ConfirmDelete variant="secondary" icon={<Star className="h-3.5 w-3.5" />} label="Make current" loading={makeCurrent.isPending && makeCurrent.variables === t.id} onConfirm={() => makeCurrent.mutate(t.id)} />
                 )}
                 {t.status === "OPEN" ? (
-                  <Button variant="secondary" size="sm" loading={close.isPending && close.variables === t.id} onClick={() => close.mutate(t.id)}>
-                    <Lock className="h-3.5 w-3.5" /> Close term
-                  </Button>
+                  <ConfirmDelete variant="secondary" icon={<Lock className="h-3.5 w-3.5" />} label="Close term" loading={close.isPending && close.variables === t.id} onConfirm={() => close.mutate(t.id)} />
                 ) : (
-                  <Button variant="secondary" size="sm" onClick={() => reopen.mutate(t.id)}>
-                    <Unlock className="h-3.5 w-3.5" /> Reopen
-                  </Button>
+                  <ConfirmDelete variant="secondary" icon={<Unlock className="h-3.5 w-3.5" />} label="Reopen" loading={reopen.isPending && reopen.variables === t.id} onConfirm={() => reopen.mutate(t.id)} />
                 )}
                 <Button variant="ghost" size="sm" onClick={() => setEditing(t)}>
                   Edit

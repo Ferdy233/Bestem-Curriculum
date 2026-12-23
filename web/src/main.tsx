@@ -1,10 +1,11 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { createBrowserRouter, Navigate, Route, RouterProvider, Routes, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./lib/auth";
 import { Layout } from "./components/Layout";
-import { Loading } from "./components/ui";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import { Button, Loading } from "./components/ui";
 import LoginPage from "./pages/LoginPage";
 import DashboardPage from "./pages/DashboardPage";
 import ProgramsPage from "./pages/ProgramsPage";
@@ -26,6 +27,10 @@ import ReportsPage from "./pages/ReportsPage";
 import SessionReportPage from "./pages/SessionReportPage";
 import StaffDetailPage from "./pages/StaffDetailPage";
 import EventsPage from "./pages/EventsPage";
+import FeedPage from "./pages/FeedPage";
+import ChatPage from "./pages/ChatPage";
+import ModerationPage from "./pages/ModerationPage";
+import StaffAttendancePage from "./pages/StaffAttendancePage";
 import "@fontsource-variable/inter";
 import "./index.css";
 
@@ -34,8 +39,18 @@ const queryClient = new QueryClient({
 });
 
 function Protected() {
-  const { user, loading, isAdmin } = useAuth();
+  const { user, loading, offline, retry, isAdmin } = useAuth();
   if (loading) return <Loading />;
+  if (offline)
+    return (
+      <div role="alert" className="mx-auto max-w-md px-6 py-24 text-center">
+        <h1 className="text-xl font-semibold text-slate-900">Can't reach the server</h1>
+        <p className="mt-2 text-sm text-slate-600">You're still signed in. Check your internet connection, then try again.</p>
+        <Button className="mt-5" onClick={retry}>
+          Try again
+        </Button>
+      </div>
+    );
   if (!user) return <LoginPage />;
   return (
     <Routes>
@@ -47,8 +62,10 @@ function Protected() {
 }
 
 function AppPages({ isAdmin }: { isAdmin: boolean }) {
+  const { pathname } = useLocation();
   return (
     <Layout>
+      <ErrorBoundary key={pathname}>
       <Routes>
         <Route path="/" element={<DashboardPage />} />
         <Route path="/curriculum" element={<ProgramsPage />} />
@@ -63,6 +80,10 @@ function AppPages({ isAdmin }: { isAdmin: boolean }) {
         <Route path="/reports" element={<ReportsPage />} />
         <Route path="/reports/session/:id" element={<SessionReportPage />} />
         <Route path="/events" element={<EventsPage />} />
+        <Route path="/feed" element={<FeedPage />} />
+        <Route path="/chat" element={<ChatPage />} />
+        {isAdmin && <Route path="/moderation" element={<ModerationPage />} />}
+        {isAdmin && <Route path="/attendance" element={<StaffAttendancePage />} />}
         {isAdmin && <Route path="/staff/:id" element={<StaffDetailPage />} />}
         {isAdmin && <Route path="/results" element={<ResultsPage />} />}
         {isAdmin && <Route path="/terms" element={<TermsPage />} />}
@@ -71,18 +92,22 @@ function AppPages({ isAdmin }: { isAdmin: boolean }) {
         <Route path="/account" element={<AccountPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </ErrorBoundary>
     </Layout>
   );
 }
 
+// A data router, because asking before leaving unsaved work (lib/unsaved.ts) needs one.
+const router = createBrowserRouter([{ path: "*", element: <Protected /> }]);
+
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <AuthProvider>
-        <BrowserRouter>
-          <Protected />
-        </BrowserRouter>
-      </AuthProvider>
-    </QueryClientProvider>
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <RouterProvider router={router} />
+        </AuthProvider>
+      </QueryClientProvider>
+    </ErrorBoundary>
   </React.StrictMode>,
 );
