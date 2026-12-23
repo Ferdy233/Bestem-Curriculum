@@ -106,7 +106,7 @@ export function SchoolFormModal({ school, onClose }: { school?: School; onClose:
     <Modal open onClose={onClose} title={school ? "Edit school" : "Add school"} wide>
       <form onSubmit={submit} className="space-y-4">
         <ErrorBox error={save.error} />
-        <LogoPicker value={f.logo} onChange={(logo) => setF((s) => ({ ...s, logo }))} />
+        <LogoPicker school={f.name} value={f.logo} onChange={(logo) => setF((s) => ({ ...s, logo }))} />
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="School name" className="sm:col-span-2">
             <Input required value={f.name} onChange={set("name")} placeholder="e.g. Achimota School" />

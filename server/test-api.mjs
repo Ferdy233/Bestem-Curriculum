@@ -308,6 +308,38 @@ try {
   }
   done("a clock-in away from the day's schools is flagged with the distance");
 
+  {
+    const { promotedName } = await import("./dist/nextTerm.js");
+    for (const [a, b] of [["Perfect End Basic 1", "Perfect End Basic 2"], ["Hall of Fame KG 2", "Hall of Fame Class 1"], ["Hall of Fame Class 6", "Hall of Fame Form 1"], ["Form 1", "Form 2"], ["Saturday Robotics", null]]) assert.equal(promotedName(a), b);
+    const y = 3000 + (Date.now() % 5000), year = `${y}/${y + 1}`, levels = (await ok(A, "GET", "/levels")).filter((l) => l.program.id === level.program.id);
+    const mkTerm = (name, a, b) => ok(A, "POST", "/terms", { name, academicYear: year, startDate: `${y + 1}-${a}`, endDate: `${y + 1}-${b}` });
+    const t2 = await mkTerm("Second Term", "01-11", "04-02");
+    await ok(A, "POST", `/terms/${t2.id}/make-current`, {});
+    await refused(409, A, "POST", "/terms/start-next", {});
+    const ids = (await ok(A, "GET", "/students?q=&status=ACTIVE")).filter((s) => s.lastName === `Test ${run}`).slice(0, 6).map((s) => s.id);
+    const add = async (name, lv, students) => { const c = await ok(A, "POST", "/classes", { name, termId: t2.id, schoolId: s1.id, levelId: lv, instructorId: gl.id, startDate: `${y + 1}-01-11`, type: name.startsWith("Sat") ? "SATURDAY" : "REGULAR" }); await ok(A, "POST", `/classes/${c.id}/enrollments`, { studentIds: students }); return c; };
+    await add("Class 1", levels[0].id, ids.slice(0, 2)); await add("Class 9", levels.at(-1).id, ids.slice(2, 4)); await add("Saturday Club", levels[0].id, ids.slice(4, 6));
+    const { PrismaClient } = await import("@prisma/client"), db = new PrismaClient();
+    const end = async (id) => { await db.class.updateMany({ where: { termId: id }, data: { resultsStatus: "PUBLISHED" } }); await ok(A, "POST", `/terms/${id}/close`, {}); };
+    const now = async () => (await ok(A, "GET", "/terms")).find((t) => t.isCurrent), inTerm = async (id) => (await ok(A, "GET", `/classes?termId=${id}`)).map((c) => `${c.name}/${c.level.name}/${c._count.enrollments}`).sort();
+    await end(t2.id);
+    await refused(403, gl.token, "POST", "/terms/start-next", {});
+    let r = await ok(A, "POST", "/terms/start-next", {});
+    const t3 = await now();
+    assert.ok(t3.name === "Third Term" && t3.academicYear === year && r.classes === 3 && r.students === 6 && !r.newYear, JSON.stringify(r));
+    assert.deepEqual(await inTerm(t3.id), await inTerm(t2.id));
+    await refused(409, A, "POST", "/terms/start-next", {});
+    await end(t3.id);
+    r = await ok(A, "POST", "/terms/start-next", {});
+    const t1 = await now();
+    assert.ok(t1.name === "First Term" && t1.academicYear === `${y + 1}/${y + 2}` && r.newYear && r.finished === 2, JSON.stringify(r));
+    assert.deepEqual(await inTerm(t1.id), [`Class 2/${levels[1].name}/2`, `Saturday Club/${levels[0].name}/2`]);
+    assert.equal((await inTerm(t2.id)).length, 3, "old classes stay as they were");
+    await db.$disconnect();
+    await ok(A, "POST", `/terms/${term.id}/make-current`, {});
+  }
+  done("terms go First, Second, Third, First; classes carry over and move up in the new year");
+
   const old = se.token;
   const fresh = await ok(old, "POST", "/auth/change-password", { currentPassword: "Password-123", newPassword: "Password-456" });
   await refused(401, old, "GET", "/auth/me");

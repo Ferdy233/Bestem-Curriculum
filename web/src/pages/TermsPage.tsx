@@ -1,11 +1,12 @@
-import { Lock, Plus, Star, Unlock } from "lucide-react";
+import { Flag, Play, Plus, Star, Unlock } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { api, fmtDate, toDateInput, type Term } from "../lib/api";
+import { api, fmtDate, TERM_NAMES, termLabel, toDateInput, type Term } from "../lib/api";
 import { useApi, useMut } from "../lib/hooks";
-import { Badge, Button, Card, ConfirmDelete, Empty, ErrorBox, Field, Input, Loading, Modal, PageHeader } from "../components/ui";
+import { Badge, Button, Card, ConfirmDelete, Empty, ErrorBox, Field, Input, Loading, Modal, PageHeader, Select } from "../components/ui";
 
-const keys = [["terms"], ["dashboard"], ["classes"], ["class"]];
+const keys = [["terms"], ["dashboard"], ["classes"], ["class"], ["schools"], ["school"], ["term-results"]];
+type Started = { name: string; academicYear: string; classes: number; students: number; finished: number; newYear: boolean };
 
 export default function TermsPage() {
   const { data, isLoading, error } = useApi<Term[]>(["terms"], "/terms");
@@ -13,26 +14,54 @@ export default function TermsPage() {
   const makeCurrent = useMut((id: string) => api(`/terms/${id}/make-current`, { body: {} }), keys);
   const close = useMut((id: string) => api(`/terms/${id}/close`, { body: {} }), keys);
   const reopen = useMut((id: string) => api(`/terms/${id}/reopen`, { body: {} }), keys);
+  const start = useMut(() => api<Started>("/terms/start-next", { body: {} }), keys);
+  const current = data?.find((t) => t.isCurrent);
+  const next = current && TERM_NAMES[(TERM_NAMES.indexOf(current.name) + 1) % 3];
   const remove = useMut((id: string) => api(`/terms/${id}`, { method: "DELETE" }), keys);
 
   return (
     <>
       <PageHeader
         title="Terms"
-        subtitle="Every class belongs to a term. Closing a term locks its classes' attendance, grades and results."
+        subtitle="Every class belongs to a term. Ending a term locks its classes' attendance, grades and results."
         actions={
           <Button onClick={() => setEditing("new")}>
             <Plus className="h-4 w-4" /> New term
           </Button>
         }
       />
-      <ErrorBox error={makeCurrent.error ?? close.error ?? reopen.error ?? remove.error} />
+      <ErrorBox error={start.error ?? makeCurrent.error ?? close.error ?? reopen.error ?? remove.error} />
+      {start.data && (
+        <p role="status" className="mb-4 rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          {start.data.name} {start.data.academicYear} has started. {start.data.students} students in {start.data.classes} classes {start.data.newYear ? "moved up a class" : "were carried over"}.
+          {start.data.finished > 0 && ` ${start.data.finished} students finished the last class.`} Check the term dates, then set each class's timetable.
+        </p>
+      )}
+      {current && (
+        <Card className="mb-6 flex flex-wrap items-center justify-between gap-4 p-5">
+          <div className="min-w-0">
+            <h2 className="font-semibold text-slate-900">{current.status === "OPEN" ? `${termLabel(current)} is running` : `${termLabel(current)} has ended`}</h2>
+            <p className="mt-1 max-w-xl text-sm text-slate-500">
+              {current.status === "OPEN"
+                ? "Publish every class's results, then end the term."
+                : current.name === TERM_NAMES[2]
+                  ? "Starting First Term begins a new school year. Every student moves up a class: Class 1 goes to Class 2, and so on."
+                  : `Starting ${next} carries every class and its students over.`}
+            </p>
+          </div>
+          {current.status === "OPEN" ? (
+            <ConfirmDelete key="end" variant="primary" icon={<Flag className="h-3.5 w-3.5" />} label={`End ${current.name}`} loading={close.isPending} onConfirm={() => close.mutate(current.id)} />
+          ) : (
+            <ConfirmDelete key="start" variant="primary" icon={<Play className="h-3.5 w-3.5" />} label={`Start ${next}`} loading={start.isPending} onConfirm={() => start.mutate()} />
+          )}
+        </Card>
+      )}
       {isLoading ? (
         <Loading />
       ) : error ? (
         <ErrorBox error={error} />
       ) : data!.length === 0 ? (
-        <Empty title="No terms yet">Create your first term, e.g. “Term 1 · 2026/2027”.</Empty>
+        <Empty title="No terms yet">Create your first term, e.g. “First Term · 2026/2027”.</Empty>
       ) : (
         <Card className="mt-2 divide-y divide-slate-100">
           {data!.map((t) => (
@@ -42,7 +71,7 @@ export default function TermsPage() {
                   <span className="font-semibold text-slate-900">{t.name}</span>
                   <span className="text-slate-500">· {t.academicYear}</span>
                   {t.isCurrent && <Badge tone="blue">Current</Badge>}
-                  {t.status === "CLOSED" ? <Badge tone="red">Closed</Badge> : <Badge tone="green">Open</Badge>}
+                  {t.status === "CLOSED" ? <Badge tone="red">Ended</Badge> : <Badge tone="green">Open</Badge>}
                 </div>
                 <div className="text-sm text-slate-500">
                   {fmtDate(t.startDate)} – {fmtDate(t.endDate)} ·{" "}
@@ -55,9 +84,7 @@ export default function TermsPage() {
                 {!t.isCurrent && (
                   <ConfirmDelete variant="secondary" icon={<Star className="h-3.5 w-3.5" />} label="Make current" loading={makeCurrent.isPending && makeCurrent.variables === t.id} onConfirm={() => makeCurrent.mutate(t.id)} />
                 )}
-                {t.status === "OPEN" ? (
-                  <ConfirmDelete variant="secondary" icon={<Lock className="h-3.5 w-3.5" />} label="Close term" loading={close.isPending && close.variables === t.id} onConfirm={() => close.mutate(t.id)} />
-                ) : (
+                {t.status === "CLOSED" && (
                   <ConfirmDelete variant="secondary" icon={<Unlock className="h-3.5 w-3.5" />} label="Reopen" loading={reopen.isPending && reopen.variables === t.id} onConfirm={() => reopen.mutate(t.id)} />
                 )}
                 <Button variant="ghost" size="sm" onClick={() => setEditing(t)}>
@@ -93,7 +120,12 @@ function TermFormModal({ term, onClose }: { term?: Term; onClose: () => void }) 
         <ErrorBox error={save.error} />
         <div className="grid grid-cols-2 gap-4">
           <Field label="Name">
-            <Input required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Term 1" />
+            <Select required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })}>
+              <option value="">Choose a term…</option>
+              {[...new Set([...TERM_NAMES, ...(term ? [term.name] : [])])].map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+            </Select>
           </Field>
           <Field label="Academic year">
             <Input required value={f.academicYear} onChange={(e) => setF({ ...f, academicYear: e.target.value })} />

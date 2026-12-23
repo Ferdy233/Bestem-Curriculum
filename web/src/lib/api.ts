@@ -123,6 +123,8 @@ export type Term = {
   status: TermStatus;
   _count?: { classes: number };
 };
+/** The school year goes round these three. */
+export const TERM_NAMES = ["First Term", "Second Term", "Third Term"];
 export const termLabel = (t: { name: string; academicYear: string } | null | undefined) => (t ? `${t.name} · ${t.academicYear}` : "No term");
 
 export type ResultsStatus = "DRAFT" | "SUBMITTED" | "PUBLISHED";
