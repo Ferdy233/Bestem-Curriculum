@@ -11,10 +11,13 @@ type Started = { name: string; academicYear: string; classes: number; students: 
 export default function TermsPage() {
   const { data, isLoading, error } = useApi<Term[]>(["terms"], "/terms");
   const [editing, setEditing] = useState<Term | "new" | null>(null);
-  const makeCurrent = useMut((id: string) => api(`/terms/${id}/make-current`, { body: {} }), keys);
-  const close = useMut((id: string) => api(`/terms/${id}/close`, { body: {} }), keys);
+  const [reason, setReason] = useState("");
+  const makeCurrent = useMut((id: string) => api(`/terms/${id}/make-current`, { body: { override: !!reason, reason } }), [...keys, ["open-issues"]]);
+  const close = useMut((v: { id: string; override?: boolean; reason?: string }) => api(`/terms/${v.id}/close`, { body: v }), [...keys, ["open-issues"]]);
   const reopen = useMut((id: string) => api(`/terms/${id}/reopen`, { body: {} }), keys);
-  const start = useMut(() => api<Started>("/terms/start-next", { body: {} }), keys);
+  const start = useMut(() => api<Started>("/terms/start-next", { body: { override: !!reason, reason } }), [...keys, ["open-issues"]]);
+  const { data: open } = useApi<{ issues: { text: string; link: string }[] }>(["open-issues"], "/open-issues");
+  const blocked = !!open?.issues.length;
   const current = data?.find((t) => t.isCurrent);
   const next = current && TERM_NAMES[(TERM_NAMES.indexOf(current.name) + 1) % 3];
   const remove = useMut((id: string) => api(`/terms/${id}`, { method: "DELETE" }), keys);
@@ -43,17 +46,38 @@ export default function TermsPage() {
             <h2 className="font-semibold text-slate-900">{current.status === "OPEN" ? `${termLabel(current)} is running` : `${termLabel(current)} has ended`}</h2>
             <p className="mt-1 max-w-xl text-sm text-slate-500">
               {current.status === "OPEN"
-                ? "Publish every class's results, then end the term."
+                ? `Settle every dispute, penalty, report and result, then end the term. Results are due by ${fmtDate(new Date(+new Date(current.endDate) - 7 * 864e5).toISOString())}.`
                 : current.name === TERM_NAMES[2]
                   ? "Starting First Term begins a new school year. Every student moves up a class: Class 1 goes to Class 2, and so on."
                   : `Starting ${next} carries every class and its students over.`}
             </p>
           </div>
           {current.status === "OPEN" ? (
-            <ConfirmDelete key="end" variant="primary" icon={<Flag className="h-3.5 w-3.5" />} label={`End ${current.name}`} loading={close.isPending} onConfirm={() => close.mutate(current.id)} />
+            <ConfirmDelete key="end" variant="primary" icon={<Flag className="h-3.5 w-3.5" />} label={`End ${current.name}`} loading={close.isPending} onConfirm={() => close.mutate({ id: current.id, override: blocked && !!reason, reason })} />
           ) : (
             <ConfirmDelete key="start" variant="primary" icon={<Play className="h-3.5 w-3.5" />} label={`Start ${next}`} loading={start.isPending} onConfirm={() => start.mutate()} />
           )}
+        </Card>
+      )}
+      {current && blocked && (current.status === "OPEN" || !current.overrideReason) && (
+        <Card className="mb-6 p-5">
+          <h2 className="font-semibold text-slate-900">
+            {open!.issues.length} open item(s) are holding {current.status === "OPEN" ? "the end of this term" : "the next term"}
+          </h2>
+          <ul className="mt-2 max-h-60 space-y-1 overflow-y-auto text-sm">
+            {open!.issues.map((i, n) => (
+              <li key={n}>
+                <Link className="text-brand-700 hover:underline" to={i.link}>
+                  {i.text}
+                </Link>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-4">
+            <Field label="Override: write why, then use the button above">
+              <Input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+            </Field>
+          </div>
         </Card>
       )}
       {isLoading ? (
@@ -72,6 +96,7 @@ export default function TermsPage() {
                   <span className="text-slate-500">· {t.academicYear}</span>
                   {t.isCurrent && <Badge tone="blue">Current</Badge>}
                   {t.status === "CLOSED" ? <Badge tone="red">Ended</Badge> : <Badge tone="green">Open</Badge>}
+                  {t.overrideReason && <span className="text-xs text-slate-500">Overridden by {t.overrideBy}: {t.overrideReason}</span>}
                 </div>
                 <div className="text-sm text-slate-500">
                   {fmtDate(t.startDate)} – {fmtDate(t.endDate)} ·{" "}
