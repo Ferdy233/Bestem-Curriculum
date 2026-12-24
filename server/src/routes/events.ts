@@ -23,6 +23,7 @@ const eventInput = z
     startTime: hhmm,
     endTime: hhmm,
     location: z.string().max(300).default(""),
+    forEveryone: z.boolean().optional(),
     schoolIds: z.array(z.string().min(1)).default([]),
     instructorIds: z.array(z.string().min(1)).default([]),
     /** In order: the first picture is the cover. Left out, the pictures stay as they are. */
@@ -69,6 +70,7 @@ const toData = (d: z.infer<typeof eventInput>) => ({
   startTime: d.startTime ?? null,
   endTime: d.endTime ?? null,
   location: d.location,
+  forEveryone: d.forEveryone,
 });
 
 eventsRouter.post(

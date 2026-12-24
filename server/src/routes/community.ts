@@ -53,6 +53,8 @@ communityRouter.post(
       await prisma.post.delete({ where: { id: post.id } });
       throw e;
     }
+    const others = await prisma.user.findMany({ where: { active: true, id: { not: req.user!.id }, devices: { some: {} } }, select: { id: true } });
+    await Promise.all(others.map((u) => alertUser(u.id, { title: `New post from ${req.user!.name}`, url: "/feed" })));
     res.status(201).json({ id: post.id });
   }),
 );

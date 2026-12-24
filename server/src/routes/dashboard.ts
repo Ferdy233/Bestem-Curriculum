@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { classesOf, h, isAdmin, prisma } from "../lib.js";
+import { classesOf, eventsVisibleTo, h, isAdmin, prisma } from "../lib.js";
 import { addDays, dateOnly, localDate, ymd } from "../time.js";
 
 export const dashboardRouter = Router();
@@ -101,7 +101,7 @@ dashboardRouter.get(
         : Promise.resolve([]),
       prisma.gradeBand.findMany({ orderBy: { minScore: "desc" } }),
       prisma.event.findMany({
-        where: { date: { gte: today }, ...(isAdmin(req) ? {} : { instructors: { some: { id: req.user!.id } } }) },
+        where: { date: { gte: today }, ...eventsVisibleTo(req) },
         orderBy: { date: "asc" },
         take: 5,
         select: { id: true, title: true, date: true, startTime: true, location: true },

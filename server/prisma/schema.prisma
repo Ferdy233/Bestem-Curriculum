@@ -141,6 +141,8 @@ model User {
   active         Boolean         @default(true)
   phone          String          @default("")
   emailReminders Boolean         @default(true)
+  /// Phone reminders this person picked, like "eve@18:00,day@06:00,before@60". Null means the usual ones (see reminders.ts). Optional, so no migration.
+  alertTimes     String?
   /// Recent failed sign-ins (see routes/auth.ts). Optional, so existing records need no migration.
   loginFailures  Int?
   loginFailedAt  DateTime?
@@ -497,6 +499,8 @@ model Event {
   startTime      String?
   endTime        String?
   location       String    @default("")
+  /// True: every member of staff sees it. Otherwise only the staff picked below, and admins. Optional, so no migration.
+  forEveryone    Boolean?
   schoolIds      String[]
   schools        School[]  @relation("EventSchools", fields: [schoolIds], references: [id])
   instructorIds  String[]
