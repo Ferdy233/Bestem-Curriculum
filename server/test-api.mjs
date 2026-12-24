@@ -3,6 +3,10 @@
 import "dotenv/config";
 import assert from "node:assert/strict";
 if (!/127\.0\.0\.1|localhost/.test(process.env.DATABASE_URL ?? "")) throw new Error("Refusing to run: DATABASE_URL must be a local test database.");
+// Made-up keys and a fake sender, so alerts can be checked without leaving this computer.
+const { default: webpush } = await import("web-push"), keys = webpush.generateVAPIDKeys(), alerts = [];
+Object.assign(process.env, { VAPID_PUBLIC_KEY: keys.publicKey, VAPID_PRIVATE_KEY: keys.privateKey });
+webpush.sendNotification = async (to, text) => void alerts.push([to.endpoint, JSON.parse(text).title]);
 const { default: app } = await import("./dist/app.js");
 const server = app.listen(0);
 const base = `http://127.0.0.1:${server.address().port}/api`;
@@ -127,6 +131,11 @@ try {
   await refused(404, gl.token, "DELETE", `/pictures/${p1}`);
   assert.deepEqual((await ok(A, "PUT", `/events/${event.id}`, { title: "Fair", date: shift(5), instructorIds: [gl.id], pictureIds: [p3, p1] })).pictures.map((p) => p.id), [p3, p1]);
   assert.equal(await seen(A, p2), 404);
+  const sees = async (who) => [(await ok(who.token, "GET", "/events?when=upcoming")).some((e) => e.id === event.id), (await ok(who.token, "GET", "/dashboard/metrics")).events.some((e) => e.id === event.id), (await call(who.token, "GET", `/events/${event.id}`)).status];
+  const show = (forEveryone) => ok(A, "PUT", `/events/${event.id}`, { title: "Fair", date: shift(5), instructorIds: [gl.id], forEveryone });
+  assert.deepEqual([await sees(se), await sees(gl)], [[false, false, 404], [true, true, 200]], "only the people picked");
+  await show(true); assert.deepEqual([await sees(se), await sees(gl)], [[true, true, 200], [true, true, 200]], "all members");
+  await show(false); assert.deepEqual(await sees(se), [false, false, 404], "closed again");
   await ok(A, "DELETE", `/events/${event.id}`);
   assert.equal(await seen(A, p1), 404);
   done("event pictures keep their order, respect invitations and go when the event goes");
@@ -147,6 +156,11 @@ try {
   for (const endpoint of ["http://fcm.googleapis.com/x", "https://127.0.0.1/x", "https://evil.example/fcm.googleapis.com", "https://fcm.googleapis.com:8443/x"]) await refused(400, se.token, "POST", "/alerts", { ...device, endpoint });
   await ok(se.token, "POST", "/alerts", device);
   await ok(se.token, "POST", "/alerts", device);
+  const mine = () => alerts.filter(([to]) => to === device.endpoint).map(([, title]) => title);
+  await ok(se.token, "POST", "/posts", { body: "My own post" });
+  assert.deepEqual(mine(), [], "nobody is alerted about their own post");
+  await ok(gl.token, "POST", "/posts", { body: "Secret plans" });
+  assert.deepEqual(mine(), ["New post from Gladys"]);
   await ok(se.token, "POST", "/alerts/off", { endpoint: device.endpoint });
   done("admin posts count who saw them; alerts only go to real browser services");
   await refused(403, se.token, "DELETE", `/posts/${post.id}`);
@@ -282,11 +296,40 @@ try {
       const missed = await db.sanction.findMany({ where: { userId: late.id, rule: "attendance:2031-04-16" } });
       assert.deepEqual(missed.map((m) => m.kind), ["WARNING"]);
       assert.match(missed[0].reason, /missed 2 sessions.*4 this month/);
+
+      const { runReminders } = await import("./dist/reminders.js"), phone = `https://fcm.googleapis.com/fcm/send/late-${run}`;
+      await db.device.create({ data: { userId: late.id, endpoint: phone, p256dh: "a", auth: "b" } });
+      await db.user.update({ where: { id: late.id }, data: { emailReminders: false } });
+      const pass = async (day, time) => { const n = alerts.length; at(day, time); await runReminders(); return alerts.slice(n).filter(([to, title]) => to === phone && title !== "You have an attendance notice").map(([, title]) => title); };
+      const teach = (day, startTime, status) => db.session.create({ data: { classId: cls.id, instructorId: late.id, date: new Real(`2031-04-${day}T00:00:00Z`), startTime, status } });
+      await teach("21", "09:00"); await teach("21", "11:00", "CANCELLED"); await teach("26", "10:00"); // a Monday and a Saturday
+      assert.deepEqual(await pass("21", "05:55"), []);
+      assert.deepEqual(await pass("21", "06:00"), ["Today: 1 class, first at 09:00"]);
+      assert.deepEqual(await pass("21", "07:35"), []);
+      assert.deepEqual(await pass("21", "07:40"), ["Almost time: clock in before 08:00"]);
+      assert.deepEqual(await pass("21", "08:00"), ["North 1 starts at 09:00", "It's past 08:00 and you haven't clocked in"]);
+      assert.deepEqual(await pass("21", "08:05"), [], "each alert goes once");
+      assert.deepEqual(await pass("21", "10:30"), [], "none for a cancelled class");
+
+      at("25", "17:00"); late.token = await login(late.email, "Password-123");
+      const choose = (alertTimes) => call(late.token, "PATCH", "/auth/profile", { alertTimes });
+      assert.deepEqual((await ok(late.token, "GET", "/auth/me")).user.alertTimes, ["day@06:00", "before@60"]);
+      for (const bad of [["day@25:00"], ["before@4"], ["before@721"], ["x,y"], Array(5).fill("day@06:00")]) assert.equal((await choose(bad)).status, 400, String(bad));
+      assert.deepEqual((await choose(["eve@18:00", "before@20", "before@20"])).d.alertTimes, ["eve@18:00", "before@20"]);
+      assert.deepEqual(await pass("25", "17:55"), []);
+      assert.deepEqual(await pass("25", "18:00"), ["Tomorrow: 1 class, first at 10:00"]);
+      assert.deepEqual(await pass("26", "08:30"), [], "their own choice replaces the usual ones; weekends don't use the weekday time");
+      await clock("26", "09:30");
+      assert.deepEqual(await pass("26", "09:40"), ["North 1 starts at 10:00"], "clocked in, so not chased");
+      await teach("27", "10:00"); assert.deepEqual((await choose([])).d.alertTimes, []);
+      assert.deepEqual(await pass("27", "09:45"), ["Almost time: clock in before 10:00"], "the clock-in alerts can't be turned off");
+      assert.deepEqual(await pass("27", "10:01"), ["It's past 10:00 and you haven't clocked in"]);
     } finally {
       globalThis.Date = Real;
       await db.$disconnect();
     }
   }
+  done("phone alerts: each person's own reminders, plus automatic clock-in ones, once each");
   done("clock-in: 07:59 is on time, 08:00 warns, 45 minutes or a third late day invites, missed sessions remind then warn");
 
   {

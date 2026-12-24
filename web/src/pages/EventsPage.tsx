@@ -4,7 +4,7 @@ import { LOCALE, api, fmtDay, timeRange, toDateInput, type EventItem, type Pic, 
 import { useAuth } from "../lib/auth";
 import { useApi, useMut } from "../lib/hooks";
 import { AddPictures, Gallery, PictureEditor } from "../components/Pictures";
-import { Badge, Button, Card, ConfirmDelete, Empty, ErrorBox, Field, Input, Loading, Modal, PageHeader, Tabs, Textarea, cx } from "../components/ui";
+import { Badge, Button, Card, ConfirmDelete, Empty, ErrorBox, Field, Input, Loading, Modal, PageHeader, Select, Tabs, Textarea, cx } from "../components/ui";
 
 type When = "upcoming" | "past";
 const keys = [["events"]];
@@ -23,7 +23,7 @@ export default function EventsPage() {
         subtitle={
           isAdmin
             ? "Competitions, exhibitions, workshops and visits. Invite schools and instructors, then send them a reminder."
-            : "Events you've been invited to."
+            : "Events for the whole team, and ones you've been invited to."
         }
         actions={
           isAdmin && (
@@ -47,7 +47,7 @@ export default function EventsPage() {
         <ErrorBox error={error} />
       ) : !data?.length ? (
         <Empty title={when === "upcoming" ? "No upcoming events" : "No past events"} icon={<CalendarPlus className="h-5 w-5" />}>
-          {when === "upcoming" && (isAdmin ? "Create an event to invite schools and instructors." : "When you're invited to an event it shows up here.")}
+          {when === "upcoming" && (isAdmin ? "Create an event to invite schools and instructors." : "Events for you show up here.")}
         </Empty>
       ) : (
         <div className="grid gap-6 xl:grid-cols-2">
@@ -145,6 +145,7 @@ function EventCard({ event: e, isAdmin, past, onEdit, onRemind }: { event: Event
             ) : (
               "No reminder sent yet."
             )}
+            {e.forEveryone ? " All members can see this." : " Only chosen people can see this."}
             {e.createdBy && ` Created by ${e.createdBy.name}.`}
           </p>
         )}
@@ -177,6 +178,7 @@ function EventForm({ event, onClose }: { event: EventItem | null; onClose: () =>
     endTime: event?.endTime ?? "",
     location: event?.location ?? "",
     description: event?.description ?? "",
+    forEveryone: event ? !!event.forEveryone : true,
     schoolIds: event?.schools.map((s) => s.id) ?? [],
     instructorIds: event?.instructors.map((u) => u.id) ?? [],
   });
@@ -220,6 +222,13 @@ function EventForm({ event, onClose }: { event: EventItem | null; onClose: () =>
         </Field>
         <Field label="Details" hint="Included in reminder emails: what to bring, who should come, and so on.">
           <Textarea rows={4} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
+        </Field>
+
+        <Field label="Who can see this event" hint={f.forEveryone ? "Every member of staff. The people you pick below are the ones taking part." : "Only administrators and the staff you pick below."}>
+          <Select value={f.forEveryone ? "all" : "picked"} onChange={(e) => setF({ ...f, forEveryone: e.target.value === "all" })}>
+            <option value="all">All members</option>
+            <option value="picked">Only people I choose</option>
+          </Select>
         </Field>
 
         <div className="grid gap-4 sm:grid-cols-2">

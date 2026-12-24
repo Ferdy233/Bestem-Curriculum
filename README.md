@@ -43,14 +43,14 @@ The staff system for BeSTEM Innovation Hub, used by admins and instructors.
 
 - **News feed** (`/feed`): any staff member posts text and pictures; everyone can comment.
 - **Chat** (`/chat`): private messages between two staff members. Admins can read a message only if someone it was sent to reports it.
-- **Events** hold up to 30 pictures. The first is the cover. Anyone invited can add photos.
+- **Events** hold up to 30 pictures. The first is the cover. The administrator chooses whether all members can see an event or only the staff picked for it. Anyone who can see it can add photos.
 - **Reports and penalties** (`/moderation`, admins): delete reported items, and give a warning, a posting ban or an account block for any number of days or with no end date. The instructor can appeal once, on the news feed or, if blocked, while signing in. An admin's verdict keeps or removes the penalty.
 
 - Admins' posts show how many people have **seen** them; admins also see who.
 - Admins can edit any post, comment or penalty. Changed posts say who edited them. Private messages can't be edited by anyone.
 - **Clock-in**: instructors clock in on their front page, which saves the server's time and their location once. Weekdays from 08:00 count as late. Every late day brings a warning; 45 minutes late once, or every third late day in a month, brings an invitation to the head office. An instructor with sessions who never clocks in is marked absent when the next reminder run happens, and gets a reminder, then warnings from 3 missed sessions in a month. The limits are under Grading & settings. Save each school's map location (edit the school) and anyone who clocks in more than 300 m from the schools they teach at that day is flagged to admins; it carries no penalty. Rules in `server/src/attendanceRules.ts`.
 - **Staff attendance** (`/attendance`, admins only): who clocked in, when and where. Correcting a mark also takes back the warning it caused.
-- **Phone alerts** for new messages: set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` (make them with `npx web-push generate-vapid-keys`), then each person turns alerts on in Chat. On an iPhone the site must first be added to the Home Screen. Changing the keys means everyone turns alerts on again.
+- **Phone alerts** for new messages, new posts, classes about to start, clock-in and attendance notices: set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` (make them with `npx web-push generate-vapid-keys`), then each person turns alerts on in Chat or My account. Everyone picks up to 4 class reminders of their own under My account; the clock-in ones (20 minutes before, and once late) are automatic. On an iPhone the site must first be added to the Home Screen. Changing the keys means everyone turns alerts on again.
 
 Pictures are shrunk in the browser and stored like lesson files, so production needs the Blob store. This version adds collections: run `npm run -w server db:push` once after deploying.
 
@@ -155,7 +155,7 @@ The repo deploys as one Vercel project: the web app is served as static files fr
 
 **Reminder emails on Vercel.** There is no always-running process, so `/api/cron/reminders` replaces the 5-minute timer.
 - `vercel.json` calls it once a day in the 07:00 UTC hour, which is after the default 06:30 digest time. That sends the morning digest. On the Hobby plan, a daily cron fires at some point within its hour. If you set the digest later than 07:00, move the cron too.
-- The "session starting soon" reminders need the endpoint called every few minutes. Either change the schedule to `*/5 * * * *` (Vercel Pro), or use a free external cron such as cron-job.org to call `GET https://<your-site>/api/cron/reminders` every 5 minutes with the header `Authorization: Bearer <CRON_SECRET>`. Repeat calls are safe, because each email is only sent once.
+- The "session starting soon" and "not clocked in yet" reminders need the endpoint called every few minutes. Either change the schedule to `*/5 * * * *` (Vercel Pro), or use a free external cron such as cron-job.org to call `GET https://<your-site>/api/cron/reminders` every 5 minutes with the header `Authorization: Bearer <CRON_SECRET>`. Repeat calls are safe, because each email and alert is only sent once.
 
 ### Updating a site that is already live
 

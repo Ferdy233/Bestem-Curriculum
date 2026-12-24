@@ -97,7 +97,7 @@ export async function sendMail(opts: {
   }
 }
 
-/** Records a skipped automatic email so the scheduler doesn't re-check it every few minutes. */
+/** Records an automatic email with nothing to send, or a phone alert, so it isn't repeated every few minutes. False if it was already recorded. */
 export async function markSkipped(dedupeKey: string, to: string, kind: string) {
-  await prisma.emailLog.create({ data: { to, subject: "(nothing to send)", kind, status: "SKIPPED", dedupeKey } }).catch(() => undefined);
+  return prisma.emailLog.create({ data: { to, subject: "(nothing to send)", kind, status: "SKIPPED", dedupeKey } }).then(() => true, () => false);
 }

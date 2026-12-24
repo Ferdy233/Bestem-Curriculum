@@ -243,13 +243,13 @@ function RemindersCard({ data }: { data: Settings }) {
       <div className="space-y-4">
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={f.remindersEnabled} onChange={(e) => setF({ ...f, remindersEnabled: e.target.checked })} />
-          Send reminder emails
+          Send reminders by email and phone alert
         </label>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Morning summary at" hint="Today's sessions, plus reports due.">
             <Input type="time" disabled={!f.remindersEnabled} value={f.dailyDigestTime} onChange={(e) => setF({ ...f, dailyDigestTime: e.target.value })} />
           </Field>
-          <Field label="Reminder before a session" hint="Minutes before it starts; 0 turns it off.">
+          <Field label="Email before a session" hint="Minutes before it starts; 0 turns it off. Phone reminders are set by each person under My account.">
             <Input
               type="number"
               min={0}

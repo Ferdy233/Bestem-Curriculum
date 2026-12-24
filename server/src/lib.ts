@@ -98,8 +98,8 @@ export async function enrollableBy(req: Request): Promise<Prisma.StudentWhereInp
   };
 }
 
-/** Instructors only see events they're invited to. Use inside an Event `where`. */
-export const eventsVisibleTo = (req: Request) => (isAdmin(req) ? {} : { instructors: { some: { id: req.user!.id } } });
+/** Instructors see events open to everyone and those they're picked for. Use inside an Event `where`. */
+export const eventsVisibleTo = (req: Request) => (isAdmin(req) ? {} : { OR: [{ forEveryone: true }, { instructors: { some: { id: req.user!.id } } }] });
 
 /** Penalties that count right now. No end date means until an admin lifts it. */
 export const activeSanctions = (userId: string) =>

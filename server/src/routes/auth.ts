@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import { Router } from "express";
 import { z } from "zod";
 import { activeSanctions, authenticate, h, HttpError, parse, prisma, signToken, zEmail } from "../lib.js";
+import { ALERT_TIME, alertTimesOf } from "../reminders.js";
 
 export const authRouter = Router();
 
@@ -67,7 +68,7 @@ authRouter.get(
   authenticate,
   h(async (req, res) => {
     const u = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id } });
-    res.json({ user: { ...req.user, phone: u.phone, emailReminders: u.emailReminders } });
+    res.json({ user: { ...req.user, phone: u.phone, emailReminders: u.emailReminders, alertTimes: alertTimesOf(u) } });
   }),
 );
 
@@ -76,9 +77,12 @@ authRouter.patch(
   "/profile",
   authenticate,
   h(async (req, res) => {
-    const d = parse(z.object({ phone: z.string().max(40).optional(), emailReminders: z.boolean().optional() }), req.body);
-    const u = await prisma.user.update({ where: { id: req.user!.id }, data: d });
-    res.json({ phone: u.phone, emailReminders: u.emailReminders });
+    const { alertTimes, ...d } = parse(
+      z.object({ phone: z.string().max(40).optional(), emailReminders: z.boolean().optional(), alertTimes: z.array(z.string().regex(ALERT_TIME, "isn't a valid reminder")).max(4, "at most 4 reminders").optional() }),
+      req.body,
+    );
+    const u = await prisma.user.update({ where: { id: req.user!.id }, data: { ...d, alertTimes: alertTimes && [...new Set(alertTimes)].join(",") } });
+    res.json({ phone: u.phone, emailReminders: u.emailReminders, alertTimes: alertTimesOf(u) });
   }),
 );
 

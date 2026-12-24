@@ -1,4 +1,4 @@
-// Shows alerts for new chat messages. It caches nothing, so the app always loads fresh.
+// Shows alerts from the server. It caches nothing, so the app always loads fresh.
 self.addEventListener("push", (e) => {
   const { title, url } = e.data.json();
   e.waitUntil(self.registration.showNotification(title, { icon: "/apple-touch-icon.png", tag: url, renotify: true, data: { url } }));

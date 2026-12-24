@@ -46,7 +46,7 @@ export async function api<T = unknown>(path: string, opts: { method?: string; bo
 // ---------- Types (mirror server responses) ----------
 
 export type Role = "ADMIN" | "INSTRUCTOR";
-export type User = { id: string; name: string; email: string; role: Role; active?: boolean; phone?: string; emailReminders?: boolean; _count?: { classes: number } };
+export type User = { id: string; name: string; email: string; role: Role; active?: boolean; phone?: string; emailReminders?: boolean; alertTimes?: string[]; _count?: { classes: number } };
 
 export type Lesson = {
   id: string;
@@ -409,6 +409,7 @@ export type EventItem = {
   startTime: string | null;
   endTime: string | null;
   location: string;
+  forEveryone: boolean | null;
   lastReminderAt: string | null;
   createdAt: string;
   schools: { id: string; name: string; contactName: string; contactEmail: string }[];

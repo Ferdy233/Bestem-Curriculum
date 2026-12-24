@@ -1,12 +1,14 @@
-import { Check } from "lucide-react";
+import { Check, Plus, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { api, tokenStore } from "../lib/api";
+import { api, tokenStore, type User } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { useMut } from "../lib/hooks";
-import { Button, Card, ErrorBox, Field, Input, PageHeader } from "../components/ui";
+import { useApi, useMut } from "../lib/hooks";
+import { Alerts } from "../components/Alerts";
+import { Button, Card, ErrorBox, Field, Input, PageHeader, Select } from "../components/ui";
 
 export default function AccountPage() {
   const { user, isAdmin } = useAuth();
+  const me = useApi<{ user: User }>(["me"], isAdmin ? null : "/auth/me");
   const [currentPassword, setCurrent] = useState("");
   const [newPassword, setNew] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -35,6 +37,7 @@ export default function AccountPage() {
       <PageHeader title="My account" subtitle={`${user?.name} · ${user?.email} · ${isAdmin ? "Administrator" : "Instructor"}`} />
       <div className="grid max-w-4xl gap-6 md:grid-cols-2">
       <ProfileCard />
+      {me.data && <PhoneRemindersCard saved={me.data.user.alertTimes ?? []} />}
       <Card className="p-6">
         <h2 className="mb-4 font-semibold text-slate-900">Change password</h2>
         <form onSubmit={submit} className="space-y-4">
@@ -104,6 +107,73 @@ function ProfileCard() {
           )}
         </div>
       </form>
+    </Card>
+  );
+}
+
+const FIRST_VALUE: Record<string, string> = { eve: "18:00", day: "06:00", before: "30" };
+
+/** Up to four phone reminders of the person's own choosing. Each is "eve@18:00", "day@06:00" or "before@30". */
+function PhoneRemindersCard({ saved }: { saved: string[] }) {
+  const [rows, setRows] = useState(saved);
+  const [done, setDone] = useState(false);
+  const save = useMut(() => api("/auth/profile", { method: "PATCH", body: { alertTimes: rows } }), [["me"]], () => setDone(true));
+  const change = (next: string[]) => (setDone(false), setRows(next));
+  const set = (i: number, value: string) => change(rows.map((r, j) => (j === i ? value : r)));
+  return (
+    <Card className="p-6">
+      <h2 className="mb-1 font-semibold text-slate-900">Phone reminders</h2>
+      <p className="mb-4 text-sm text-slate-500">Choose up to 4 reminders about your classes.</p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate();
+        }}
+        className="space-y-4"
+      >
+        <ErrorBox error={save.error} />
+        {rows.map((row, i) => {
+          const [when, at] = row.split("@") as [string, string];
+          return (
+            <div key={i} className="flex flex-wrap items-center gap-2">
+              <Select className="w-auto" aria-label={`Reminder ${i + 1}: when`} value={when} onChange={(e) => set(i, `${e.target.value}@${FIRST_VALUE[e.target.value]}`)}>
+                <option value="eve">The day before</option>
+                <option value="day">On the day</option>
+                <option value="before">Before each class</option>
+              </Select>
+              {when === "before" ? (
+                <span className="flex items-center gap-2 text-sm text-slate-600">
+                  <Input className="w-20" type="number" min={5} max={720} required aria-label={`Reminder ${i + 1}: minutes before`} value={at} onChange={(e) => set(i, `before@${e.target.value}`)} /> minutes
+                </span>
+              ) : (
+                <Input className="w-auto" type="time" required aria-label={`Reminder ${i + 1}: time`} value={at} onChange={(e) => set(i, `${when}@${e.target.value}`)} />
+              )}
+              <button type="button" className="rounded p-2 text-slate-400 hover:bg-red-50 hover:text-red-600" aria-label={`Remove reminder ${i + 1}`} onClick={() => change(rows.filter((_, j) => j !== i))}>
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          );
+        })}
+        {rows.length < 4 && (
+          <Button type="button" variant="ghost" size="sm" onClick={() => change([...rows, "before@30"])}>
+            <Plus className="h-3.5 w-3.5" /> Add reminder
+          </Button>
+        )}
+        <p className="text-xs leading-relaxed text-slate-500">Always sent on days you teach: one 20 minutes before clock-in closes, and one if you are late and haven't clocked in.</p>
+        <div className="flex items-center gap-3">
+          <Button type="submit" loading={save.isPending}>
+            Save
+          </Button>
+          {done && (
+            <span className="flex items-center gap-1 text-sm text-emerald-600">
+              <Check className="h-4 w-4" /> Saved
+            </span>
+          )}
+        </div>
+      </form>
+      <div className="mt-4">
+        <Alerts />
+      </div>
     </Card>
   );
 }
