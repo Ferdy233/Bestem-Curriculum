@@ -91,6 +91,9 @@ model Term {
   isCurrent    Boolean    @default(false)
   status       TermStatus @default(OPEN)
   createdAt    DateTime   @default(now())
+  /// Set when an admin ended the term with issues still open.
+  overrideReason String?
+  overrideBy     String?
   classes      Class[]
 }
 
@@ -468,6 +471,8 @@ model SessionReport {
   reviewedBy    User?        @relation("ReportReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
   reviewedAt    DateTime?
   submittedAt   DateTime     @default(now())
+  /// submittedAt moves on resubmission; lateness is judged on the first one.
+  firstSubmittedAt DateTime?
   updatedAt     DateTime     @updatedAt
 
   @@index([status])

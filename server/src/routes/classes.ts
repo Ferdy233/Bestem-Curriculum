@@ -280,6 +280,12 @@ classesRouter.patch(
     await assertClassEditable(req, classId);
     const d = parse(sessionInput.partial(), req.body);
     await assertLessonInClass(classId, d.lessonId);
+    // The timetable is the admin's: instructors fill in what happened, not when it happens.
+    if (!isAdmin(req)) {
+      const now = await prisma.session.findUniqueOrThrow({ where: { id: req.params.id } });
+      const moved = (d.date && +d.date !== +now.date) || (d.startTime !== undefined && d.startTime !== now.startTime) || (d.endTime !== undefined && d.endTime !== now.endTime);
+      if (moved && !now.isException) throw new HttpError(403, "Only an admin can change the timetable");
+    }
     res.json(await prisma.session.update({ where: { id: req.params.id }, data: d }));
   }),
 );
@@ -288,6 +294,7 @@ classesRouter.delete(
   "/sessions/:id",
   h(async (req, res) => {
     await assertClassEditable(req, await sessionClassId(req.params.id));
+    if (!isAdmin(req) && (await prisma.session.count({ where: { id: req.params.id, slotId: { not: null } } }))) throw new HttpError(403, "Only an admin can change the timetable");
     await prisma.session.delete({ where: { id: req.params.id } });
     res.status(204).end();
   }),

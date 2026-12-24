@@ -1,5 +1,6 @@
 import { prisma } from "./lib.js";
 import { attendanceSettings, closePastDays } from "./attendanceRules.js";
+import { adminAlerts } from "./adminAlerts.js";
 import { alertUser } from "./push.js";
 import { APP_URL, markSkipped, sendMail } from "./mailer.js";
 import { addDays, dateOnly, localDate, localTime, prettyDate, toMinutes, ymd, zonedInstant } from "./time.js";
@@ -176,6 +177,7 @@ export async function runReminders(now = new Date()) {
     const time = localTime(now);
 
     await phoneAlerts(now, settings.workStart); // first: phones don't wait on the mail server
+    await adminAlerts(now, settings.workStart, settings.dailyDigestTime);
 
     // 1. Morning digest, once per person per day, at or after the configured time.
     if (time >= settings.dailyDigestTime) {

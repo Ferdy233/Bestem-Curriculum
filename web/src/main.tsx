@@ -31,6 +31,9 @@ import FeedPage from "./pages/FeedPage";
 import ChatPage from "./pages/ChatPage";
 import ModerationPage from "./pages/ModerationPage";
 import StaffAttendancePage from "./pages/StaffAttendancePage";
+import LeaderboardPage from "./pages/LeaderboardPage";
+import BackupPage from "./pages/BackupPage";
+import HelpPage from "./pages/HelpPage";
 import "@fontsource-variable/inter";
 import "./index.css";
 
@@ -87,6 +90,9 @@ function AppPages({ isAdmin }: { isAdmin: boolean }) {
         {isAdmin && <Route path="/staff/:id" element={<StaffDetailPage />} />}
         {isAdmin && <Route path="/results" element={<ResultsPage />} />}
         {isAdmin && <Route path="/terms" element={<TermsPage />} />}
+        {isAdmin && <Route path="/leaderboard" element={<LeaderboardPage />} />}
+        {isAdmin && <Route path="/backup" element={<BackupPage />} />}
+        <Route path="/help" element={<HelpPage />} />
         {isAdmin && <Route path="/settings" element={<SettingsPage />} />}
         {isAdmin && <Route path="/users" element={<UsersPage />} />}
         <Route path="/account" element={<AccountPage />} />

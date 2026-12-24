@@ -22,6 +22,7 @@ import { picturesRouter } from "./routes/pictures.js";
 import { communityRouter } from "./routes/community.js";
 import { filesRouter } from "./routes/files.js";
 import { staffAttendanceRouter } from "./routes/staffAttendance.js";
+import { adminRouter } from "./routes/admin.js";
 import { runReminders } from "./reminders.js";
 
 const app = express();
@@ -80,6 +81,7 @@ app.use("/api", filesRouter);
 app.use("/api", picturesRouter);
 app.use("/api", communityRouter);
 app.use("/api", staffAttendanceRouter);
+app.use("/api", adminRouter);
 
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
 app.use(errorHandler);
