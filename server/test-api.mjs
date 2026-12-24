@@ -406,13 +406,17 @@ try {
     const y = 3000 + (Date.now() % 5000), year = `${y}/${y + 1}`, levels = (await ok(A, "GET", "/levels")).filter((l) => l.program.id === level.program.id);
     const mkTerm = (name, a, b) => ok(A, "POST", "/terms", { name, academicYear: year, startDate: `${y + 1}-${a}`, endDate: `${y + 1}-${b}` });
     const t2 = await mkTerm("Second Term", "01-11", "04-02");
-    await ok(A, "POST", `/terms/${t2.id}/make-current`, {});
+    await refused(409, A, "POST", `/terms/${t2.id}/make-current`, {});
+    await refused(409, A, "POST", `/terms/${term.id}/close`, { override: true, reason: "no" });
+    await ok(A, "POST", `/terms/${t2.id}/make-current`, { override: true, reason: "Test override reason" });
+    assert.equal((await ok(A, "GET", "/terms")).find((t) => t.id === term.id).overrideReason, "Test override reason");
+    done("a term with open items can't be left without an admin's written reason");
     await refused(409, A, "POST", "/terms/start-next", {});
     const ids = (await ok(A, "GET", "/students?q=&status=ACTIVE")).filter((s) => s.lastName === `Test ${run}`).slice(0, 6).map((s) => s.id);
     const add = async (name, lv, students) => { const c = await ok(A, "POST", "/classes", { name, termId: t2.id, schoolId: s1.id, levelId: lv, instructorId: gl.id, startDate: `${y + 1}-01-11`, type: name.startsWith("Sat") ? "SATURDAY" : "REGULAR" }); await ok(A, "POST", `/classes/${c.id}/enrollments`, { studentIds: students }); return c; };
     await add("Class 1", levels[0].id, ids.slice(0, 2)); await add("Class 9", levels.at(-1).id, ids.slice(2, 4)); await add("Saturday Club", levels[0].id, ids.slice(4, 6));
     const { PrismaClient } = await import("@prisma/client"), db = new PrismaClient();
-    const end = async (id) => { await db.class.updateMany({ where: { termId: id }, data: { resultsStatus: "PUBLISHED" } }); await ok(A, "POST", `/terms/${id}/close`, {}); };
+    const end = async (id) => { await db.class.updateMany({ where: { termId: id }, data: { resultsStatus: "PUBLISHED" } }); await ok(A, "POST", `/terms/${id}/close`, { override: true, reason: "Test penalties left open" }); };
     const now = async () => (await ok(A, "GET", "/terms")).find((t) => t.isCurrent), inTerm = async (id) => (await ok(A, "GET", `/classes?termId=${id}`)).map((c) => `${c.name}/${c.level.name}/${c._count.enrollments}`).sort();
     await end(t2.id);
     await refused(403, gl.token, "POST", "/terms/start-next", {});
@@ -431,6 +435,42 @@ try {
     await ok(A, "POST", `/terms/${term.id}/make-current`, {});
   }
   done("terms go First, Second, Third, First; classes carry over and move up in the new year");
+
+  {
+    for (const p of ["/leaderboard", "/open-issues", "/backup", "/backup/user"]) await refused(403, gl.token, "GET", p);
+    await refused(403, gl.token, "POST", "/restore/school", { confirm: "RESTORE", rows: [] });
+    const board = await ok(A, "GET", "/leaderboard");
+    const g = board.rows.find((r) => r.id === gl.id);
+    assert.ok(g && g.schools.value >= 1 && g.hours.value <= g.hours.possible && g.activity.value <= g.activity.possible, JSON.stringify(g));
+    assert.ok(board.sections.schools.highest <= board.sections.schools.possible && board.trend.length >= 1 && !("score" in g));
+    done("admins get the leaderboard section by section; instructors don't");
+
+    const { rows } = await ok(A, "GET", "/backup/school");
+    const kept = rows.find((r) => r.id === s1.id);
+    await ok(A, "PATCH", `/schools/${s1.id}`, { name: `Renamed ${run}` });
+    await refused(400, A, "POST", "/restore/school", { rows: [kept] });
+    assert.deepEqual(await ok(A, "POST", "/restore/school", { confirm: "RESTORE", rows: [kept] }), { restored: 1, skipped: 0 });
+    assert.equal((await ok(A, "GET", "/backup/school")).rows.find((r) => r.id === s1.id).name, kept.name);
+    for (const m of (await ok(A, "GET", "/backup")).models) {
+      const page = await ok(A, "GET", `/backup/${m}`);
+      const r = await ok(A, "POST", `/restore/${m}`, { confirm: "RESTORE", rows: page.rows.slice(0, 20) });
+      assert.equal(r.skipped, 0, `${m}: ${r.skipped} skipped`);
+    }
+    await login(process.env.SEED_ADMIN_EMAIL, process.env.SEED_ADMIN_PASSWORD);
+    done("a backup downloads and restores every kind of record");
+
+    const slotted = await (await import("@prisma/client")).PrismaClient;
+    const db = new slotted();
+    const made = await db.session.create({ data: { classId: c1.id, date: new Date(`${shift(-3)}T00:00:00Z`), startTime: "09:00", endTime: "10:00", instructorId: gl.id } });
+    await refused(403, gl.token, "PATCH", `/sessions/${made.id}`, { startTime: "11:00" });
+    const { adminAlerts } = await import("./dist/adminAlerts.js");
+    await adminAlerts(new Date(), "08:00", "00:00");
+    await adminAlerts(new Date(), "08:00", "00:00");
+    const sent = await db.emailLog.findMany({ where: { kind: "admin-alert" } });
+    assert.ok(sent.some((e) => e.dedupeKey.startsWith("overdue:")) && new Set(sent.map((e) => e.dedupeKey)).size === sent.length);
+    await db.$disconnect();
+    done("the timetable is the admin's, and each alert goes out once");
+  }
 
   const old = se.token;
   const fresh = await ok(old, "POST", "/auth/change-password", { currentPassword: "Password-123", newPassword: "Password-456" });
