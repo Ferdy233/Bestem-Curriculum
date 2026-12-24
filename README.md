@@ -11,6 +11,7 @@ The staff system for BeSTEM Innovation Hub, used by admins and instructors.
   - Admins can cancel, reschedule or reassign (cover) a single session, or add a one-off.
   - Double-booking an instructor is flagged, and the admin can override it.
 - **Email reminders:** instructors get a morning summary (today's sessions, reports due, reports sent back) and a reminder before each session. Admins can also send a reminder by hand.
+- **Admin tools:** instructor leaderboard (Excel and PDF), overdue alerts, monthly instructor report, backup and restore, and a term lock with a written override. Same-day missed clock-in alerts need the reminders endpoint called every few minutes (see below).
 - **Session reports:** after each session the instructor reports the lesson taught, a summary, challenges, next steps and attendance.
   - Admins approve each report or send it back with a comment, which is emailed to the instructor.
   - Missing reports are listed per instructor.
