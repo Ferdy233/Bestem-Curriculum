@@ -114,6 +114,8 @@ export type AttendanceStatus = "PRESENT" | "LATE" | "ABSENT" | "EXCUSED";
 
 export type TermStatus = "OPEN" | "CLOSED";
 export type Term = {
+  overrideReason?: string | null;
+  overrideBy?: string | null;
   id: string;
   name: string;
   academicYear: string;
