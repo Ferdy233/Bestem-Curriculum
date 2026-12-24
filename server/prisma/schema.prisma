@@ -163,6 +163,7 @@ model User {
   messagesGot    Message[]       @relation("MessageTo")
   sanctions      Sanction[]
   devices        Device[]
+  passkeys       Passkey[]
   attendance     StaffAttendance[]
   assistingIds   String[]
   assisting      Class[]         @relation("ClassAssistants", fields: [assistingIds], references: [id])
@@ -589,6 +590,25 @@ model Device {
   auth     String
 
   @@index([userId])
+}
+
+/// A phone or computer that can prove who someone is by fingerprint, face or screen lock (see passkeys.ts). Holds no fingerprint.
+model Passkey {
+  /// The id the phone gave it, so it is unique without an extra index.
+  id        String   @id @map("_id")
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  publicKey String
+  counter   Int
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+/// A one-time question for a phone to sign. Deleted when answered.
+model Challenge {
+  id        String   @id @map("_id")
+  expiresAt DateTime
 }
 
 enum FlagTarget {

@@ -1,19 +1,22 @@
-import { MapPin } from "lucide-react";
+import { Fingerprint, MapPin } from "lucide-react";
 import { api, type CommunityMe } from "../lib/api";
+import { askFingerprint } from "../lib/fingerprint";
 import { useApi, useMut } from "../lib/hooks";
 import { locate } from "../lib/locate";
 import { MySanction } from "./MySanction";
 import { Button, Card, ErrorBox } from "./ui";
 
-type Mine = { time: string | null; status: string | null; late: number; workStart: string };
+type Mine = { time: string | null; status: string | null; late: number; workStart: string; fingerprint: boolean };
 
 /** An instructor's reporting for the day, and any warnings or invitations they have. */
 export function ClockIn() {
   const { data } = useApi<Mine>(["clock-in"], "/clock-in");
   const me = useApi<CommunityMe>(["community-me"], "/community/me");
   const clock = useMut(async () => {
+    // First, while the tap still counts: iPhones refuse to ask later.
+    const fingerprint = data?.fingerprint ? await askFingerprint("/clock-in/fingerprint-options") : undefined;
     const { latitude: lat, longitude: lng, accuracy } = await locate();
-    return api("/clock-in", { body: { lat, lng, accuracy } });
+    return api("/clock-in", { body: { lat, lng, accuracy, fingerprint } });
   }, [["clock-in"], ["community-me"]]);
   if (!data) return null;
   return (
@@ -28,7 +31,7 @@ export function ClockIn() {
         </div>
         {!data.time && (
           <Button loading={clock.isPending} onClick={() => clock.mutate()}>
-            <MapPin className="h-4 w-4" /> Clock in
+            {data.fingerprint ? <Fingerprint className="h-4 w-4" /> : <MapPin className="h-4 w-4" />} Clock in
           </Button>
         )}
         {clock.error && (

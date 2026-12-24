@@ -3,6 +3,7 @@ import { z } from "zod";
 import { h, HttpError, parse, prisma, requireAdmin, zId } from "../lib.js";
 import { applyAttendanceRules, attendanceSettings, awayFrom, isLate, minutesLate, monthOf } from "../attendanceRules.js";
 import { dateOnly, localDate, localTime } from "../time.js";
+import { checkFingerprint, checkOptions, phoneAnswer } from "../passkeys.js";
 
 /** The staff register. Only admins see or change it; instructors clock themselves in and see their own day. */
 export const staffAttendanceRouter = Router();
@@ -77,12 +78,13 @@ staffAttendanceRouter.put(
 
 const mine = async (userId: string) => {
   const date = dateOnly(localDate());
-  const [mark, late, { workStart }] = await Promise.all([
+  const [mark, late, { workStart }, fingerprints] = await Promise.all([
     prisma.staffAttendance.findUnique({ where: { userId_date: { userId, date } } }),
     prisma.staffAttendance.count({ where: { userId, status: "LATE", date: monthOf(date) } }),
     attendanceSettings(),
+    prisma.passkey.count({ where: { userId } }),
   ]);
-  return { time: mark?.clockedAt ? localTime(mark.clockedAt) : null, status: mark?.status ?? null, late, workStart };
+  return { fingerprint: fingerprints > 0, time: mark?.clockedAt ? localTime(mark.clockedAt) : null, status: mark?.status ?? null, late, workStart };
 };
 
 staffAttendanceRouter.get(
@@ -92,16 +94,28 @@ staffAttendanceRouter.get(
   }),
 );
 
-/** Uses the server's clock, never the phone's. */
+staffAttendanceRouter.post(
+  "/clock-in/fingerprint-options",
+  h(async (req, res) => {
+    res.json(await checkOptions(req, req.user!.id));
+  }),
+);
+
+/** Uses the server's clock, never the phone's. Anyone who has set up a fingerprint must give it. */
 staffAttendanceRouter.post(
   "/clock-in",
   h(async (req, res) => {
     const d = parse(z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), accuracy: z.number().min(0).max(1e7) }), req.body);
+    const { fingerprint } = parse(z.object({ fingerprint: phoneAnswer.optional() }), req.body);
     const userId = req.user!.id, now = new Date(), date = dateOnly(localDate(now));
     const place = { ...d, accuracy: Math.round(d.accuracy), clockedAt: now };
     const { workStart } = await attendanceSettings();
     const saved = await prisma.staffAttendance.findUnique({ where: { userId_date: { userId, date } } });
     if (saved?.clockedAt) throw new HttpError(409, `You already clocked in at ${localTime(saved.clockedAt)}.`);
+    if (await prisma.passkey.count({ where: { userId } })) {
+      if (!fingerprint) throw new HttpError(403, "Refresh the page, then clock in with your fingerprint.");
+      if ((await checkFingerprint(req, fingerprint)) !== userId) throw new HttpError(403, "That fingerprint belongs to someone else's account.");
+    }
     // A mark an admin already made for today stays as they made it.
     if (saved) await prisma.staffAttendance.update({ where: { id: saved.id }, data: place });
     else await prisma.staffAttendance.create({ data: { ...place, userId, date, status: isLate(now, workStart) ? "LATE" : "PRESENT", markedBy: req.user!.name } });

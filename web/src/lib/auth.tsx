@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, tokenStore, type User } from "./api";
+import { askFingerprint } from "./fingerprint";
 
 type AuthState = {
   user: User | null;
@@ -10,6 +11,7 @@ type AuthState = {
   retry: () => void;
   /** `appeal` goes to the administrators if the account turns out to be blocked. */
   login: (email: string, password: string, appeal?: string) => Promise<void>;
+  loginWithFingerprint: () => Promise<void>;
   logout: () => void;
   isAdmin: boolean;
 };
@@ -51,9 +53,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     tokenStore.set(r.token);
     setUser(r.user);
   };
+  const loginWithFingerprint = async () => {
+    const r = await api<{ token: string; user: User }>("/auth/fingerprint/login", { body: await askFingerprint("/auth/fingerprint/options") });
+    tokenStore.set(r.token);
+    setUser(r.user);
+  };
 
   return (
-    <AuthContext.Provider value={{ user, loading, offline, retry: check, login, logout, isAdmin: user?.role === "ADMIN" }}>
+    <AuthContext.Provider value={{ user, loading, offline, retry: check, login, loginWithFingerprint, logout, isAdmin: user?.role === "ADMIN" }}>
       {children}
     </AuthContext.Provider>
   );
