@@ -97,7 +97,7 @@ export async function sendMail(opts: {
   }
 }
 
-/** Records an automatic email with nothing to send, or a phone alert, so it isn't repeated every few minutes. False if it was already recorded. */
+/** Records an automatic email with nothing to send, or a phone alert, so it isn't repeated every few minutes. False if it was already recorded: the key is also the id, so this holds even without the unique index. */
 export async function markSkipped(dedupeKey: string, to: string, kind: string) {
-  return prisma.emailLog.create({ data: { to, subject: "(nothing to send)", kind, status: "SKIPPED", dedupeKey } }).then(() => true, () => false);
+  return prisma.emailLog.create({ data: { id: dedupeKey, to, subject: "(nothing to send)", kind, status: "SKIPPED", dedupeKey } }).then(() => true, () => false);
 }

@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import { Router } from "express";
 import { z } from "zod";
 import { activeSanctions, authenticate, h, HttpError, parse, prisma, signToken, zEmail } from "../lib.js";
+import { checkFingerprint, checkOptions, phoneAnswer, setUp, setUpOptions } from "../passkeys.js";
 import { ALERT_TIME, alertTimesOf } from "../reminders.js";
 
 export const authRouter = Router();
@@ -63,12 +64,63 @@ authRouter.post(
   }),
 );
 
+authRouter.post(
+  "/fingerprint/options",
+  h(async (req, res) => {
+    res.json(await checkOptions(req));
+  }),
+);
+
+authRouter.post(
+  "/fingerprint/login",
+  h(async (req, res) => {
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: await checkFingerprint(req, parse(phoneAnswer, req.body)) } });
+    if (!user.active && !(await blockedOrBack(user.id))) throw new HttpError(400, "This account is switched off. Ask an administrator.");
+    res.json({ token: signToken(user), user: { id: user.id, role: user.role, name: user.name, email: user.email } });
+  }),
+);
+
+/** Adding or removing a fingerprint needs the password, so a colleague holding an unlocked phone can't do it. */
+async function assertPassword(userId: string, body: unknown) {
+  const { currentPassword } = parse(z.object({ currentPassword: z.string().min(1).max(200) }), body);
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+  if (!(await bcrypt.compare(currentPassword, user.passwordHash))) throw new HttpError(400, "Current password is wrong");
+}
+
+authRouter.post(
+  "/fingerprint/set-up-options",
+  authenticate,
+  h(async (req, res) => {
+    await assertPassword(req.user!.id, req.body);
+    res.json(await setUpOptions(req));
+  }),
+);
+
+authRouter.post(
+  "/fingerprint",
+  authenticate,
+  h(async (req, res) => {
+    await setUp(req, parse(phoneAnswer, req.body));
+    res.status(201).end();
+  }),
+);
+
+authRouter.post(
+  "/fingerprint/off",
+  authenticate,
+  h(async (req, res) => {
+    await assertPassword(req.user!.id, req.body);
+    await prisma.passkey.deleteMany({ where: { userId: req.user!.id } });
+    res.status(204).end();
+  }),
+);
+
 authRouter.get(
   "/me",
   authenticate,
   h(async (req, res) => {
     const u = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id } });
-    res.json({ user: { ...req.user, phone: u.phone, emailReminders: u.emailReminders, alertTimes: alertTimesOf(u) } });
+    res.json({ user: { ...req.user, phone: u.phone, emailReminders: u.emailReminders, alertTimes: alertTimesOf(u), fingerprints: await prisma.passkey.count({ where: { userId: u.id } }) } });
   }),
 );
 
@@ -97,6 +149,7 @@ authRouter.post(
     const user = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id } });
     if (!(await bcrypt.compare(currentPassword, user.passwordHash))) throw new HttpError(400, "Current password is wrong");
     const updated = await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await bcrypt.hash(newPassword, 10) } });
+    await prisma.passkey.deleteMany({ where: { userId: user.id } }); // whoever knew the old password could have added one
     // Every other device is signed out; this one carries on with a fresh token.
     res.json({ ok: true, token: signToken(updated) });
   }),

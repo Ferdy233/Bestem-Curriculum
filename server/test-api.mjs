@@ -333,6 +333,55 @@ try {
   done("clock-in: 07:59 is on time, 08:00 warns, 45 minutes or a third late day invites, missed sessions remind then warn");
 
   {
+    // A stand-in for a phone: it holds a private key and signs what the site asks, the way the browser would.
+    const { generateKeyPairSync, createHash, sign } = await import("node:crypto"), { PrismaClient } = await import("@prisma/client"), db = new PrismaClient();
+    const sha = (b) => createHash("sha256").update(b).digest(), origin = base.replace("/api", "");
+    const phone = async (userId) => {
+      const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" }), { x, y } = publicKey.export({ format: "jwk" }), id = Buffer.from(`${run}-${userId}`).toString("base64url");
+      const cose = Buffer.concat([Buffer.from("a5010203262001215820", "hex"), Buffer.from(x, "base64url"), Buffer.from("225820", "hex"), Buffer.from(y, "base64url")]);
+      await db.passkey.create({ data: { id, userId, publicKey: cose.toString("base64url"), counter: 0 } });
+      return ({ challenge }, { from = origin, flags = 5, site = "127.0.0.1" } = {}) => {
+        const client = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge, origin: from })), auth = Buffer.concat([sha(site), Buffer.from([flags, 0, 0, 0, 0])]);
+        return { id, rawId: id, type: "public-key", clientExtensionResults: {}, response: { clientDataJSON: client.toString("base64url"), authenticatorData: auth.toString("base64url"), signature: sign("sha256", Buffer.concat([auth, sha(client)]), privateKey).toString("base64url") } };
+      };
+    };
+    const ann = await user("Ann"), ben = await user("Ben"), annPhone = await phone(ann.id), benPhone = await phone(ben.id);
+    const ask = () => ok(null, "POST", "/auth/fingerprint/options"), enter = (answer) => call(null, "POST", "/auth/fingerprint/login", answer);
+    const good = annPhone(await ask()), first = await enter(good);
+    assert.deepEqual([first.status, first.d.user.id], [200, ann.id]);
+    assert.equal((await ok(first.d.token, "GET", "/auth/me")).user.fingerprints, 1);
+    assert.equal((await enter(good)).status, 400, "the same answer can't be used twice");
+    assert.equal((await enter(annPhone({ challenge: Buffer.from("made up").toString("base64url") }))).status, 400, "a question we never asked");
+    assert.equal((await enter(annPhone(await ask(), { from: "https://evil.example" }))).status, 400, "answered on another site");
+    assert.equal((await enter(annPhone(await ask(), { site: "evil.example" }))).status, 400);
+    assert.equal((await enter(annPhone(await ask(), { flags: 1 }))).status, 400, "phone unlocked, but no fingerprint given");
+    assert.equal((await enter({ ...benPhone(await ask()), id: good.id, rawId: good.id })).status, 400, "Ben's phone signing as Ann");
+    assert.equal((await enter({ id: "x" })).status, 400);
+    const old = await ask(); await db.challenge.update({ where: { id: old.challenge }, data: { expiresAt: new Date(0) } });
+    assert.equal((await enter(annPhone(old))).status, 400, "too late");
+
+    const here = { lat: 5.65, lng: -0.15, accuracy: 10 }, clockAsk = () => ok(ann.token, "POST", "/clock-in/fingerprint-options");
+    assert.deepEqual((await clockAsk()).allowCredentials.map((c) => c.id), [good.id]);
+    await refused(403, ann.token, "POST", "/clock-in", here);
+    await refused(403, ann.token, "POST", "/clock-in", { ...here, fingerprint: benPhone(await clockAsk()) });
+    assert.equal((await ok(ann.token, "GET", "/clock-in")).time, null);
+    await ok(ann.token, "POST", "/clock-in", { ...here, fingerprint: annPhone(await clockAsk()) });
+    assert.ok((await ok(ann.token, "GET", "/clock-in")).time);
+
+    await refused(400, ann.token, "POST", "/auth/fingerprint/set-up-options", { currentPassword: "guess" });
+    await refused(400, ann.token, "POST", "/auth/fingerprint/off", { currentPassword: "guess" });
+    await refused(401, null, "POST", "/auth/fingerprint/set-up-options", { currentPassword: "Password-123" });
+    await ok(A, "PATCH", `/users/${ben.id}`, { active: false });
+    assert.equal((await enter(benPhone(await ask()))).status, 400, "switched-off account");
+    await ok(A, "PATCH", `/users/${ben.id}`, { active: true, password: "Password-456" });
+    assert.equal(await db.passkey.count({ where: { userId: ben.id } }), 0, "a new password removes fingerprints");
+    await ok(ann.token, "POST", "/auth/fingerprint/off", { currentPassword: "Password-123" });
+    assert.equal((await enter(annPhone(await ask()))).status, 400, "turned off");
+    await db.$disconnect();
+  }
+  done("fingerprint: signs in and is needed to clock in; reused, forged, late and other people's are refused");
+
+  {
     const { awayFrom } = await import("./dist/attendanceRules.js");
     const near = { name: "Near", lat: 5.65, lng: -0.15 }, far = { name: "Far", lat: 5.75, lng: -0.15 }, at = (lat, accuracy = 10) => ({ lat, lng: -0.15, accuracy });
     assert.equal(awayFrom(at(5.652), [near]), null, "222 m away is at school");

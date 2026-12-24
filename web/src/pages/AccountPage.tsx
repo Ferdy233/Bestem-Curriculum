@@ -1,21 +1,22 @@
-import { Check, Plus, Trash2 } from "lucide-react";
+import { Check, Fingerprint, Plus, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { api, tokenStore, type User } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { fingerprintSupported, setUpFingerprint } from "../lib/fingerprint";
 import { useApi, useMut } from "../lib/hooks";
 import { Alerts } from "../components/Alerts";
 import { Button, Card, ErrorBox, Field, Input, PageHeader, Select } from "../components/ui";
 
 export default function AccountPage() {
   const { user, isAdmin } = useAuth();
-  const me = useApi<{ user: User }>(["me"], isAdmin ? null : "/auth/me");
+  const me = useApi<{ user: User }>(["me"], "/auth/me");
   const [currentPassword, setCurrent] = useState("");
   const [newPassword, setNew] = useState("");
   const [confirm, setConfirm] = useState("");
   const [done, setDone] = useState(false);
   const change = useMut(
     () => api<{ token: string }>("/auth/change-password", { body: { currentPassword, newPassword } }),
-    [],
+    [["me"]],
     (r) => {
       tokenStore.set(r.token); // other devices are signed out; this one stays in
       setDone(true);
@@ -37,7 +38,8 @@ export default function AccountPage() {
       <PageHeader title="My account" subtitle={`${user?.name} · ${user?.email} · ${isAdmin ? "Administrator" : "Instructor"}`} />
       <div className="grid max-w-4xl gap-6 md:grid-cols-2">
       <ProfileCard />
-      {me.data && <PhoneRemindersCard saved={me.data.user.alertTimes ?? []} />}
+      {me.data && <FingerprintCard count={me.data.user.fingerprints ?? 0} />}
+      {me.data && !isAdmin && <PhoneRemindersCard saved={me.data.user.alertTimes ?? []} />}
       <Card className="p-6">
         <h2 className="mb-4 font-semibold text-slate-900">Change password</h2>
         <form onSubmit={submit} className="space-y-4">
@@ -58,7 +60,7 @@ export default function AccountPage() {
             </Button>
             {done && (
               <span className="flex items-center gap-1 text-sm text-emerald-600">
-                <Check className="h-4 w-4" /> Password changed. Other devices were signed out
+                <Check className="h-4 w-4" /> Password changed. Other devices were signed out, and any fingerprint must be set up again
               </span>
             )}
           </div>
@@ -174,6 +176,51 @@ function PhoneRemindersCard({ saved }: { saved: string[] }) {
       <div className="mt-4">
         <Alerts />
       </div>
+    </Card>
+  );
+}
+
+/** Sign in and clock in with this phone's fingerprint, face or screen lock. */
+function FingerprintCard({ count }: { count: number }) {
+  const [password, setPassword] = useState("");
+  const clear = () => setPassword("");
+  const add = useMut(() => setUpFingerprint(password), [["me"], ["clock-in"]], clear);
+  const off = useMut(() => api("/auth/fingerprint/off", { body: { currentPassword: password } }), [["me"], ["clock-in"]], clear);
+  return (
+    <Card className="p-6">
+      <h2 className="mb-1 font-semibold text-slate-900">Fingerprint or face</h2>
+      <p className="mb-4 text-sm text-slate-500">
+        {count ? `On for ${count} ${count === 1 ? "device" : "devices"}. You sign in with it, and need it to clock in.` : "Sign in and clock in with the fingerprint, face or screen lock you already use on this phone. It never leaves the phone."}
+      </p>
+      {!fingerprintSupported && !count ? (
+        <p className="text-sm text-slate-600">This browser can't do it. Try Chrome or Safari on your phone.</p>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            off.reset();
+            add.mutate();
+          }}
+          className="space-y-4"
+        >
+          <ErrorBox error={add.error ?? off.error} />
+          <Field label="Your password" hint="So nobody else can add their finger to your account.">
+            <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+          </Field>
+          <div className="flex flex-wrap items-center gap-3">
+            {fingerprintSupported && (
+              <Button type="submit" loading={add.isPending}>
+                <Fingerprint className="h-4 w-4" /> {count ? "Add this device" : "Set up on this device"}
+              </Button>
+            )}
+            {count > 0 && (
+              <Button type="button" variant="secondary" disabled={!password} loading={off.isPending} onClick={() => (add.reset(), off.mutate())}>
+                Turn off
+              </Button>
+            )}
+          </div>
+        </form>
+      )}
     </Card>
   );
 }

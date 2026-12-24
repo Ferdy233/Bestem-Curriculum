@@ -71,6 +71,7 @@ usersRouter.patch(
       },
       select: publicFields,
     });
+    if (d.password) await prisma.passkey.deleteMany({ where: { userId: user.id } }); // same as changing it yourself
     res.json(user);
   }),
 );

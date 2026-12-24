@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
-import { BookOpen, CalendarDays, Eye, EyeOff, GraduationCap, Lock, Mail, TriangleAlert } from "lucide-react";
+import { BookOpen, CalendarDays, Eye, EyeOff, Fingerprint, GraduationCap, Lock, Mail, TriangleAlert } from "lucide-react";
 import { ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { fingerprintSupported } from "../lib/fingerprint";
 import { Button, ErrorBox, Field, Input, Textarea } from "../components/ui";
 
 const highlights = [
@@ -13,7 +14,7 @@ const highlights = [
 export default function LoginPage() {
   // Wakes a sleeping server while the person types, so signing in doesn't wait for it.
   useEffect(() => void fetch("/api/health").catch(() => {}), []);
-  const { login } = useAuth();
+  const { login, loginWithFingerprint } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -36,6 +37,13 @@ export default function LoginPage() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const withFingerprint = async () => {
+    setBusy(true);
+    setError(null);
+    await loginWithFingerprint().catch(setError);
+    setBusy(false);
   };
 
   const trackCapsLock = (e: KeyboardEvent<HTMLInputElement>) => setCapsLock(e.getModifierState?.("CapsLock") ?? false);
@@ -149,6 +157,11 @@ export default function LoginPage() {
             <Button type="submit" className="w-full py-2.5" loading={busy}>
               {canAppeal ? "Send appeal" : busy ? "Signing in…" : "Sign in"}
             </Button>
+            {fingerprintSupported && (
+              <Button type="button" variant="secondary" className="w-full py-2.5" disabled={busy} onClick={withFingerprint}>
+                <Fingerprint className="h-4 w-4" /> Use fingerprint or face
+              </Button>
+            )}
           </form>
 
           <p className="mt-6 text-center text-xs text-slate-500">
