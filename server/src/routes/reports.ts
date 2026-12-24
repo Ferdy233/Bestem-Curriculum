@@ -197,9 +197,9 @@ reportsRouter.put(
       prisma.session.update({ where: { id: s.id }, data: { lessonId: d.lessonId, status: "COMPLETED" } }),
       prisma.sessionReport.upsert({
         where: { sessionId: s.id },
-        create: { sessionId: s.id, authorId: req.user!.id, ...reportData },
+        create: { sessionId: s.id, authorId: req.user!.id, firstSubmittedAt: new Date(), ...reportData },
         // Editing sends it back for review, unless an admin is correcting an approved one.
-        update: { ...reportData, ...(existing?.status === "APPROVED" ? {} : { status: "SUBMITTED", submittedAt: new Date() }) },
+        update: { ...reportData, ...(existing?.status === "APPROVED" ? {} : { status: "SUBMITTED", firstSubmittedAt: existing?.firstSubmittedAt ?? existing?.submittedAt, submittedAt: new Date() }) },
       }),
     ]);
     res.json({ ok: true });
