@@ -50,8 +50,8 @@ export async function leaderboard(from: Date, to: Date, now = new Date()) {
   const [people, sessions, marks, classes] = await Promise.all([
     prisma.user.findMany({ where: { role: "INSTRUCTOR", active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     prisma.session.findMany({
-      where: { date: { gte: from, lte: last }, status: { not: "CANCELLED" }, instructorId: { not: null } },
-      select: { instructorId: true, date: true, startTime: true, endTime: true, class: { select: { schoolId: true } }, report: { select: { submittedAt: true, firstSubmittedAt: true } } },
+      where: { date: { gte: from, lte: last }, status: { not: "CANCELLED" } },
+      select: { instructorId: true, date: true, startTime: true, endTime: true, class: { select: { schoolId: true, instructorId: true } }, report: { select: { submittedAt: true, firstSubmittedAt: true } } },
     }),
     prisma.staffAttendance.findMany({ where: { date: { gte: from, lte: last }, status: { not: "EXCUSED" } }, select: { userId: true, status: true, date: true } }),
     prisma.class.findMany({ where: { instructorId: { not: null }, term: { endDate: { gte: from } }, enrollments: { some: {} } }, select: { instructorId: true, publishedAt: true, term: { select: { endDate: true } } } }),
@@ -60,7 +60,7 @@ export async function leaderboard(from: Date, to: Date, now = new Date()) {
   const allSchools = new Set(sessions.map((s) => s.class.schoolId).filter(Boolean)).size;
 
   const rows = people.map((p) => {
-    const mine = sessions.filter((s) => s.instructorId === p.id);
+    const mine = sessions.filter((s) => (s.instructorId ?? s.class.instructorId) === p.id);
     const days = marks.filter((m) => m.userId === p.id);
     const reported = mine.filter((s) => s.report);
     const due = mine.filter((s) => s.report || reportDeadline(s) < now);

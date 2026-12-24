@@ -443,6 +443,13 @@ try {
     const g = board.rows.find((r) => r.id === gl.id);
     assert.ok(g && g.schools.value >= 1 && g.hours.value <= g.hours.possible && g.activity.value <= g.activity.possible, JSON.stringify(g));
     assert.ok(board.sections.schools.highest <= board.sections.schools.possible && board.trend.length >= 1 && !("score" in g));
+    // A session with no instructor of its own belongs to the class instructor.
+    const { PrismaClient } = await import("@prisma/client"), pc = new PrismaClient();
+    await pc.session.updateMany({ where: { classId: c1.id }, data: { instructorId: null } });
+    const inherited = (await ok(A, "GET", "/leaderboard")).rows.find((r) => r.id === gl.id);
+    assert.deepEqual([inherited.schools, inherited.hours, inherited.activity], [g.schools, g.hours, g.activity], JSON.stringify(inherited));
+    await pc.session.updateMany({ where: { classId: c1.id }, data: { instructorId: gl.id } });
+    await pc.$disconnect();
     done("admins get the leaderboard section by section; instructors don't");
 
     const { rows } = await ok(A, "GET", "/backup/school");
